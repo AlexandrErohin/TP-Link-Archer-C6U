@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **C6U / SG / AX72 / V1_11 (breaking):** `get_status()` no longer queries EasyMesh or sets `Device.ap_name` / mesh-derived `Device.signal` on status clients. Use `get_mesh_clients()` and merge by MAC instead. The `_easymesh` latch is now only set by `get_mesh_nodes()` / `get_mesh_clients()`, so routers without EasyMesh are not probed on every status poll. ([#286](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/286), [HA #468](https://github.com/AlexandrErohin/home-assistant-tplink-router/pull/468)).
+
 ## [5.43.0] - 2026-11-26
 
 ### Added

@@ -108,6 +108,15 @@ try:
     except NotImplementedError:
         pass
 
+    # EasyMesh clients per AP (C6U/SG). Merge onto status.devices by MAC for ap_name / signal
+    try:
+        for ap in router.get_mesh_clients():
+            print(f"{ap.name:24} {ap.macaddr} clients={len(ap.clients)}")
+            for client in ap.clients:
+                print(f"  {client.macaddr} {client.hostname} signal={client.signal}")
+    except NotImplementedError:
+        pass
+
     # Optional methods (not on every client)
     try:
         reservations = router.get_ipv4_reservations()
@@ -190,11 +199,11 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | Function | Args | Description | Return |
 |---|---|---|---|
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
-| get_status |   | Gets status about the router info including wifi statuses and connected devices info | [Status](#status) |
+| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
 | get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh on C6U/SG; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets EasyMesh clients grouped by access point (C6U/SG). Returns an empty list without EasyMesh; clients that do not implement it raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_clients |   | Gets EasyMesh clients grouped by access point (C6U/SG/AX72/V1_11). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without EasyMesh; clients that do not implement it raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -342,7 +351,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | traffic_usage | total traffic usage (bytes) | int, None |
 | signal | Signal strength | int, None |
 | active | Is active device | bool |
-| ap_name | ap_name | str |
+| ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
 | frequency | frequency | str |
 
@@ -393,7 +402,8 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One EasyMesh access point with the clients it reports under `mesh_sclient_detail`
-(C6U / SG via `get_mesh_clients()`).
+(C6U / SG / AX72 / V1_11 via `get_mesh_clients()`). Use this to attribute
+`get_status()` devices to an AP (`ap_name` / satellite signal) by matching MAC.
 
 | Field | Description | Type |
 |---|---|---|

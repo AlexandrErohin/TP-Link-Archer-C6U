@@ -572,8 +572,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         """Return the EasyMesh nodes reported by the main router.
 
         Returns an empty list on routers that do not run EasyMesh: they answer
-        the form with an error, which is the same signal get_status() already
-        uses to stop enriching clients with ap_name.
+        the form with an error, which latches ``_easymesh`` off so later
+        ``get_mesh_nodes`` / ``get_mesh_clients`` calls skip the probe.
+        ``get_status()`` does not query EasyMesh.
         """
         if not self._easymesh:
             return []
@@ -615,9 +616,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def get_mesh_clients(self) -> list[MeshApClients]:
         """Return EasyMesh APs with the clients each reports under mesh_sclient_detail.
 
-        Returns an empty list on routers without EasyMesh (same latch as
-        ``get_mesh_nodes`` / ``get_status``). Intended for pollers that need
-        per-AP client lists without enriching ``get_status()`` devices.
+        Returns an empty list on routers without EasyMesh (same ``_easymesh``
+        latch as ``get_mesh_nodes``). Pollers that need ``ap_name`` / mesh
+        signal for ``get_status()`` devices should call this separately and
+        merge by MAC.
         """
         if not self._easymesh:
             return []
