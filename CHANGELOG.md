@@ -11,6 +11,10 @@
 
 - **C6U / SG / AX72 / V1_11 (breaking):** `get_status()` no longer queries EasyMesh or sets `Device.ap_name` / mesh-derived `Device.signal` on status clients. Use `get_mesh_clients()` and merge by MAC instead. The `_easymesh` latch is now only set by `get_mesh_nodes()` / `get_mesh_clients()`, so routers without EasyMesh are not probed on every status poll. ([#286](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/286), [HA #468](https://github.com/AlexandrErohin/home-assistant-tplink-router/pull/468)).
 
+### Fixed
+
+- **C6U / C5400X / C1200:** `request()` reports plain LuCI answers with `errorcode` / `success: false` and no `data` block as `Response with error` (including the `errorcode`), instead of the misleading `Router didn't respond with JSON` ([#159](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/159)).
+
 ## [5.43.0] - 2026-11-26
 
 ### Added

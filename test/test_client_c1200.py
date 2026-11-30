@@ -457,6 +457,32 @@ class TestTPLinkC1200Client(TestCase):
         self.assertEqual(mock_post.call_args.args[0],
                          'http://192.168.0.1/cgi-bin/luci/;stok=stok/admin/wireless?form=guest&form=guest_5g_2')
 
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_request_plain_luci_errorcode(self, mock_post) -> None:
+        """A plain LuCI error without a data block must surface errorcode, not
+        'Router didn't respond with JSON' (C5400X / issue #159)."""
+        response = Mock()
+        response.text = '{"errorcode": "no such callback", "success": false}'
+        response.json.return_value = {'errorcode': 'no such callback', 'success': False}
+        mock_post.return_value = response
+
+        client = TplinkC1200Router('http://192.168.0.1', 'secret')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        with self.assertRaises(ClientError) as ctx:
+            client.request('admin/dhcps?form=setting', 'operation=read')
+        message = str(ctx.exception)
+        self.assertIn('no such callback', message)
+        self.assertIn('Response with error', message)
+        self.assertNotIn("didn't respond with JSON", message)
+
+        self.assertEqual(
+            client.request('admin/dhcps?form=setting', 'operation=read', ignore_errors=True),
+            {'errorcode': 'no such callback', 'success': False},
+        )
+
     def test_set_wifi(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
             def request(

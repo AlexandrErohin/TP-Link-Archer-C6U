@@ -62,14 +62,25 @@ class TplinkRequest:
         try:
             data = response.json()
             if 'data' not in data:
-                raise Exception("Router didn't respond with JSON")
-            data = self._decrypt_response(data)
+                # Plain LuCI error answers (e.g. C5400X) are JSON with success/errorcode
+                # and no data block. Report that errorcode instead of "didn't respond with JSON"
+                # (issue #159). With ignore_errors, return the answer as-is.
+                if ignore_errors:
+                    return data
+                if isinstance(data, dict) and (
+                        data.get('errorcode') not in (None, 0, '0')
+                        or data.get('success') is False):
+                    pass  # fall through to ClientError with the response below
+                else:
+                    raise Exception("Router didn't respond with JSON")
+            else:
+                data = self._decrypt_response(data)
 
-            if self._is_valid_response(data):
-                self._remember_envelope(data)
-                return data.get(self._data_block)
-            elif ignore_errors:
-                return data
+                if self._is_valid_response(data):
+                    self._remember_envelope(data)
+                    return data.get(self._data_block)
+                elif ignore_errors:
+                    return data
         except Exception as e:
             error = ('TplinkRouter - {} - An unknown response - {}; Request {} - Response {}'
                      .format(self.__class__.__name__, e, path, data))
