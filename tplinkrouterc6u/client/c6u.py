@@ -286,6 +286,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._last_response_others = None
         self._smart_network = True
         self._wan_ipv4_dynamic = True
+        self._internet_status = True
         self._easymesh = True
         self._perf_status = True
         self._url_firmware = 'admin/firmware?form=upgrade&operation=read'
@@ -295,6 +296,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_ipv4_dhcps_write = 'admin/dhcps?form=setting&operation=write'
         self._url_ipv4_port_forwards = 'admin/nat?form=vs&operation=load'
         self._url_wan_ipv4_dynamic = 'admin/network?form=wan_ipv4_dynamic'
+        self._url_internet_status = 'admin/status?form=internet'
         self._url_smart_network = 'admin/smart_network?form=game_accelerator&operation=loadDevice'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all&operation=read'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail&operation=read'
@@ -561,6 +563,17 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                     self._wan_ipv4_dynamic = False
             except Exception:
                 self._wan_ipv4_dynamic = False
+
+        # Get internet online status (try only once if url not supported)
+        internet_response = None
+        if self._internet_status:
+            try:
+                internet_response = self.request(self._url_internet_status, 'operation=read')
+            except Exception:
+                self._internet_status = False
+
+        if internet_response:
+            status.internet_status = internet_response.get('internet_status', '')
 
         status.devices = list(devices.values())
         status.clients_total = (status.wired_total + status.wifi_clients_total + status.guest_clients_total
