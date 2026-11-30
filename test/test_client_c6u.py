@@ -2564,6 +2564,150 @@ class TestTPLinkClient(TestCase):
         client.get_status()
         self.assertFalse(any('wan_ipv4_dynamic' in p for p in requested))
 
+    def test_get_status_internet_status(self) -> None:
+        """Network Map internet form maps internet_status (AX55 sample from #287)."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wired": [],
+        "access_devices_wireless_host": [],
+        "wireless_2g_enable": "on"
+    }
+}
+'''
+        response_stats = '''
+{"data": [], "timeout": false, "success": true, "operator": "load"}
+'''
+        internet = {
+            'wan_internet_status': 'connected',
+            'internet_status': 'connected',
+            'modem_internet_status': 'unplugged',
+        }
+        router_class = self.router_class
+        requested = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                requested.append((path, data))
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                if path == 'admin/status?form=internet':
+                    return dict(internet)
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        status = client.get_status()
+        self.assertEqual(status.internet_status, 'connected')
+        internet_reqs = [(p, d) for p, d in requested if p == 'admin/status?form=internet']
+        self.assertEqual(len(internet_reqs), 1)
+        self.assertEqual(internet_reqs[0][1], 'operation=read')
+
+        internet['internet_status'] = 'poor_connected'
+        internet['wan_internet_status'] = 'poor_connected'
+        status = client.get_status()
+        self.assertEqual(status.internet_status, 'poor_connected')
+
+    def test_get_status_internet_unsupported_disables_flag(self) -> None:
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wired": [],
+        "access_devices_wireless_host": [],
+        "wireless_2g_enable": "on"
+    }
+}
+'''
+        response_stats = '''
+{"data": [], "timeout": false, "success": true, "operator": "load"}
+'''
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                if path == 'admin/status?form=internet':
+                    raise ClientException('internet form not supported')
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertTrue(client._internet_status)
+        status = client.get_status()
+        self.assertFalse(client._internet_status)
+        self.assertIsNone(status.internet_status)
+
+        requested = []
+
+        def tracking_request(path, data, ignore_response=False, ignore_errors=False):
+            requested.append(path)
+            if path == 'admin/status?form=all&operation=read':
+                return loads(response_status)['data']
+            if path == 'admin/wireless?form=statistics':
+                return loads(response_stats)['data']
+            raise ClientException()
+
+        client.request = tracking_request
+        client.get_status()
+        self.assertFalse(any(p == 'admin/status?form=internet' for p in requested))
+
+    def test_get_status_internet_empty_response_disables_flag(self) -> None:
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wired": [],
+        "access_devices_wireless_host": [],
+        "wireless_2g_enable": "on"
+    }
+}
+'''
+        response_stats = '''
+{"data": [], "timeout": false, "success": true, "operator": "load"}
+'''
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                if path == 'admin/status?form=internet':
+                    return {}
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertTrue(client._internet_status)
+        status = client.get_status()
+        self.assertFalse(client._internet_status)
+        self.assertIsNone(status.internet_status)
+
+        requested = []
+
+        def tracking_request(path, data, ignore_response=False, ignore_errors=False):
+            requested.append(path)
+            if path == 'admin/status?form=all&operation=read':
+                return loads(response_status)['data']
+            if path == 'admin/wireless?form=statistics':
+                return loads(response_stats)['data']
+            raise ClientException()
+
+        client.request = tracking_request
+        client.get_status()
+        self.assertFalse(any(p == 'admin/status?form=internet' for p in requested))
+
     def test_set_ewan_connect_renew_and_release(self) -> None:
         check_url = ''
         check_data = ''

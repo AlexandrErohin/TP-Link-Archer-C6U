@@ -565,15 +565,15 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 self._wan_ipv4_dynamic = False
 
         # Get internet online status (try only once if url not supported)
-        internet_response = None
         if self._internet_status:
             try:
                 internet_response = self.request(self._url_internet_status, 'operation=read')
+                if internet_response:
+                    status.internet_status = internet_response.get('internet_status')
+                else:
+                    self._internet_status = False
             except Exception:
                 self._internet_status = False
-
-        if internet_response:
-            status.internet_status = internet_response.get('internet_status', '')
 
         status.devices = list(devices.values())
         status.clients_total = (status.wired_total + status.wifi_clients_total + status.guest_clients_total
