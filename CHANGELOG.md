@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- **C5400X:** `TplinkC5400XRouter` accepts a plain local password (RSA PKCS#1 v1.5 via `login?form=login`, like the web UI); web-encrypted values (>= 200 chars) still pass through. `get_client()` after a PKCS#1 C1200 login turns on Traffic Monitor enrich when firmware model/hardware looks like C5400X. ([#252](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/252)).
+- **Provider:** `get_client()` raises `AuthorizeError` when `username` contains `@` (TP-Link ID email), with a hint to use `admin`/`user` and the local password.
 - **C6U / C5400X / C1200:** `request()` reports plain LuCI answers with `errorcode` / `success: false` and no `data` block as `Response with error` (including the `errorcode`), instead of the misleading `Router didn't respond with JSON` ([#159](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/159)).
 
 ## [5.43.0] - 2026-11-26
