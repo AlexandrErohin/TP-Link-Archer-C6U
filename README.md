@@ -218,6 +218,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_blocked_devices |   | Devices on the Access Control blacklist (Archer C80 / C24, C6U / SG family); the list is kept even while Access Control is off or in whitelist mode | [[BlockedDevice]](#blocked_device) |
 | block_device | mac: str, name: str = '' | Add a device to the Access Control blacklist only; does not enable Access Control or change mode — use `set_access_control` for that (Archer C80 / C24, C6U / SG family). Already listed MACs are left as they are. On C6U / SG the list is reloaded afterwards and `ClientException` is raised if the router did not store the entry or the list is full |   |
 | unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone, and `ClientException` is raised if the router kept the entry |   |
+| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
+| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards and raises `ClientException` if the value was not stored |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
 | set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
@@ -472,6 +474,21 @@ A client under one EasyMesh AP (`mesh_nclient_list` entry).
 | macaddr | device mac address | str |
 | macaddress | device mac address | macaddress |
 | hostname | name stored with the blacklist entry | str |
+
+### <a id="device_isolation_status">DeviceIsolationStatus</a>
+| Field | Description | Type |
+| --- |---|---|
+| enable | Device Isolation is on | bool, None |
+| devices | devices on the isolation list | [[IsolatedDevice]](#isolated_device) |
+
+### <a id="isolated_device">IsolatedDevice</a>
+| Field | Description | Type |
+| --- |---|---|
+| macaddr | device mac address | str |
+| macaddress | device mac address | macaddress |
+| hostname | name shown for the isolated device | str |
+| online | whether the device is currently online | bool, None |
+| device_type | firmware device type string (e.g. `camera`) | str, None |
 
 ### <a id="IPv4PortForward">IPv4PortForward</a>
 | Field | Description | Type |

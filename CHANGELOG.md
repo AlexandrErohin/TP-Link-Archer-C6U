@@ -4,6 +4,7 @@
 
 ### Added
 
+- **C6U / SG / AX72 / V1_11:** Security → Device Isolation via `admin/iot_security` — `get_device_isolation()` returns enable flag and isolated devices (`DeviceIsolationStatus` / `IsolatedDevice`); `set_device_isolation(enable)` toggles with `true`/`false` (not LuCI `on`/`off`, which AX55 silently stores as off) and re-reads to confirm. Form URLs omit `operation` so writes work on `TplinkRouterJson` heirs that keep a URL `operation` over the body. Verified on Archer AX55 v2.0 ([HA #463](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/463)).
 - **C6U / SG / AX72 / V1_11 / C5400X:** `get_status()` reads Network Map internet reachability from `admin/status?form=internet` into `Status.internet_status` (`connected`, `poor_connected`, …). Unsupported or empty answers latch `_internet_status` off so later polls skip the form. ([#287](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/287)).
 
 ### Changed

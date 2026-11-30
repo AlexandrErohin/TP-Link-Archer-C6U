@@ -76,6 +76,8 @@ from tplinkrouterc6u.common.dataclass import (
     HomeCareStatus,
     AccessControlStatus,
     BlockedDevice,
+    DeviceIsolationStatus,
+    IsolatedDevice,
     BlockedThreats,
     IpMacBinding,
     FirmwareUpdate,

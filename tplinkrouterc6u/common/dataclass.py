@@ -334,6 +334,30 @@ class AccessControlStatus:
 
 
 @dataclass
+class IsolatedDevice:
+    """A device on the Security → Device Isolation list (``iot_security``)."""
+    _macaddr: EUI48
+    hostname: str = ''
+    online: bool | None = None
+    device_type: str | None = None
+
+    @property
+    def macaddr(self):
+        return str(self._macaddr)
+
+    @property
+    def macaddress(self):
+        return self._macaddr
+
+
+@dataclass
+class DeviceIsolationStatus:
+    """Security → Device Isolation (``iot_security``); not guest or AP isolation."""
+    enable: bool | None
+    devices: list[IsolatedDevice] = field(default_factory=list)
+
+
+@dataclass
 class IPv4ReservationsInfo:
     """IPv4 reservation table plus the capacity the router reports for it.
 

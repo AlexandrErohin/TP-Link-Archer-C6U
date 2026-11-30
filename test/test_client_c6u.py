@@ -24,6 +24,8 @@ from tplinkrouterc6u import (
     VpnClientDevice,
     AccessControlStatus,
     BlockedDevice,
+    DeviceIsolationStatus,
+    IsolatedDevice,
     RouterPortStatus,
 )
 from tplinkrouterc6u.common.exception import ClientError
@@ -2008,6 +2010,117 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException) as ctx:
             client.unblock_device('02-00-00-00-00-01')
         self.assertIn('kept it', str(ctx.exception))
+
+    # Device Isolation (iot_security) from Archer AX55 v2.0; see HA #463.
+    DI_ENABLE_PATH = 'admin/iot_security?form=enable'
+    DI_LIST_PATH = 'admin/iot_security?form=isolated_list'
+    DI_LIST_ROW = {
+        'mac': '02-00-00-00-00-01',
+        'online': True,
+        'name': 'camera',
+        'device_type': 'camera',
+    }
+
+    def _device_isolation_router(self, enable=True, rows: list | None = None,
+                                 drop_writes: bool = False, list_error: str | None = None):
+        """Return (client, calls, state) for admin/iot_security forms."""
+        calls = []
+        table = [dict(r) for r in (rows if rows is not None else [self.DI_LIST_ROW])]
+        state = {'enable': enable}
+        router_class = self.router_class
+        enable_path = self.DI_ENABLE_PATH
+        list_path = self.DI_LIST_PATH
+        list_errorcode = list_error
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | list | None:
+                calls.append((path, data))
+                body = dict(parse_qsl(data))
+                op = body.get('operation')
+                if path == enable_path:
+                    if op == 'read':
+                        # Bare JSON without a success envelope, as on AX55.
+                        return {'enable': state['enable']}
+                    if op == 'write':
+                        if not drop_writes:
+                            # Firmware stores JSON bools / the literal strings true|false.
+                            state['enable'] = body.get('enable') in (True, 'true', 'True')
+                        return {}
+                    raise AssertionError('unexpected enable operation {}'.format(op))
+                if path != list_path:
+                    raise AssertionError('unexpected path {}'.format(path))
+                if list_errorcode is not None:
+                    return {'errorcode': list_errorcode}
+                if op == 'load':
+                    return [dict(r) for r in table]
+                if op == 'read':
+                    # Same mistake the web UI does not make: read is not valid here.
+                    return {'errorcode': 'no such callback'}
+                raise AssertionError('unexpected list operation {}'.format(op))
+
+        return TPLinkRouterTest('', ''), calls, state
+
+    def test_get_device_isolation(self) -> None:
+        client, calls, _ = self._device_isolation_router(enable=True)
+        status = client.get_device_isolation()
+        self.assertIsInstance(status, DeviceIsolationStatus)
+        self.assertTrue(status.enable)
+        self.assertEqual(len(status.devices), 1)
+        self.assertIsInstance(status.devices[0], IsolatedDevice)
+        self.assertEqual(status.devices[0].macaddr, '02-00-00-00-00-01')
+        self.assertEqual(status.devices[0].hostname, 'camera')
+        self.assertTrue(status.devices[0].online)
+        self.assertEqual(status.devices[0].device_type, 'camera')
+        self.assertEqual(calls, [
+            (self.DI_ENABLE_PATH, 'operation=read'),
+            (self.DI_LIST_PATH, 'operation=load'),
+        ])
+        # URL must not embed operation (breaks writes on TplinkRouterJson).
+        self.assertNotIn('operation=', self.DI_ENABLE_PATH)
+        self.assertNotIn('operation=', self.DI_LIST_PATH)
+
+        client, _, _ = self._device_isolation_router(enable=False, rows=[])
+        status = client.get_device_isolation()
+        self.assertFalse(status.enable)
+        self.assertEqual(status.devices, [])
+
+    def test_get_device_isolation_skips_empty_mac(self) -> None:
+        client, _, _ = self._device_isolation_router(rows=[
+            {'mac': '', 'name': 'no mac', 'online': False},
+            dict(self.DI_LIST_ROW),
+        ])
+        self.assertEqual([d.macaddr for d in client.get_device_isolation().devices],
+                         ['02-00-00-00-00-01'])
+
+    def test_get_device_isolation_list_error(self) -> None:
+        client, _, _ = self._device_isolation_router(list_error='no such callback')
+        with self.assertRaises(ClientError) as ctx:
+            client.get_device_isolation()
+        self.assertIn('no such callback', str(ctx.exception))
+
+    def test_set_device_isolation(self) -> None:
+        client, calls, state = self._device_isolation_router(enable=False)
+        client.set_device_isolation(True)
+        self.assertEqual(calls, [
+            (self.DI_ENABLE_PATH, 'operation=write&enable=true'),
+            (self.DI_ENABLE_PATH, 'operation=read'),
+        ])
+        self.assertTrue(state['enable'])
+
+        calls.clear()
+        client.set_device_isolation(False)
+        self.assertEqual(calls, [
+            (self.DI_ENABLE_PATH, 'operation=write&enable=false'),
+            (self.DI_ENABLE_PATH, 'operation=read'),
+        ])
+        self.assertFalse(state['enable'])
+
+    def test_set_device_isolation_not_persisted(self) -> None:
+        client, _, _ = self._device_isolation_router(enable=False, drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_device_isolation(True)
+        self.assertIn('did not store', str(ctx.exception))
 
     # Port status from Archer BE230 v1.2 (TplinkRouterV1_11); see issue #274.
     # lan1 is unconnected but the firmware still fills speed=10 / duplex=HALF.

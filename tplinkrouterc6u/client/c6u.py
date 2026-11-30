@@ -30,6 +30,8 @@ from tplinkrouterc6u.common.dataclass import (
     VpnClientDevice,
     AccessControlStatus,
     BlockedDevice,
+    DeviceIsolationStatus,
+    IsolatedDevice,
     RouterPortStatus,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError
@@ -310,6 +312,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_access_control_enable = 'admin/access_control?form=enable'
         self._url_access_control_mode = 'admin/access_control?form=mode'
         self._url_access_control_black_list = 'admin/access_control?form=black_list'
+        # No ``operation`` in the URL: TplinkRouterJson keeps a URL value over the body one,
+        # so a write sent to ``...&operation=read`` would silently become a read.
+        self._url_device_isolation_enable = 'admin/iot_security?form=enable'
+        self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
         referer = '{}/webpages/index.html'.format(self.host)
         self._headers_request = {'Referer': referer, 'Origin': self.host}
         self._headers_login = {'Referer': referer, 'Content-Type': 'application/x-www-form-urlencoded'}
@@ -1099,6 +1105,69 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         rows, _ = self._load_access_control_black_list()
         if self._find_mac_row(rows, mac)[1] is not None:
             raise ClientException('Router accepted unblocking {} but kept it'.format(mac))
+
+    def _request_form(self, path: str, operation: str, params: dict | None = None):
+        """Request a form whose answer may come with or without the success envelope.
+
+        The URL must not embed ``operation``: TplinkRouterJson keeps a URL value over the
+        body one, so a write sent to a ``...&operation=read`` URL would silently be a read.
+        With ``ignore_errors`` an error answer is returned as-is, so ``errorcode`` is
+        checked here (e.g. ``isolated_list`` rejects ``operation=read``).
+        """
+        data = self.request(
+            path, urlencode({'operation': operation, **(params or {})}), ignore_errors=True)
+        if isinstance(data, dict) and data.get('errorcode') not in (None, 0, '0'):
+            raise ClientError(
+                'TplinkRouter - {} - {} ({}) failed: {}'.format(
+                    self.__class__.__name__, path, operation, data.get('errorcode')))
+        return data
+
+    def get_device_isolation(self) -> DeviceIsolationStatus:
+        """Security → Device Isolation (``iot_security``); not guest or AP isolation.
+
+        Verified on Archer AX55 v2.0 (``TplinkRouter``). The enable form answers
+        ``{"enable": true}`` without a ``success`` envelope; the list form needs
+        ``operation=load`` (``read`` returns ``no such callback``).
+        """
+        enable = self._request_form(self._url_device_isolation_enable, 'read') or {}
+        if not isinstance(enable, dict):
+            enable = {}
+        rows = self._as_list(
+            self._request_form(self._url_device_isolation_list, 'load'),
+            'list', 'Device Isolation list')
+        devices = []
+        for item in rows:
+            mac = item.get('mac')
+            if not mac:
+                continue
+            parsed = get_mac(mac)
+            if str(parsed) == '00-00-00-00-00-00':
+                continue
+            devices.append(IsolatedDevice(
+                parsed,
+                item.get('name') or '',
+                self._str2bool(item.get('online')),
+                item.get('device_type'),
+            ))
+        return DeviceIsolationStatus(
+            enable=self._str2bool(enable.get('enable')),
+            devices=devices,
+        )
+
+    def set_device_isolation(self, enable: bool) -> None:
+        """Turn Security → Device Isolation on or off.
+
+        The form takes ``true`` / ``false``: ``enable=on`` is answered with success but
+        stored as false (Archer AX55 v2.0). The value is re-read afterwards;
+        ``ClientException`` when the router did not keep it.
+        """
+        self._request_form(
+            self._url_device_isolation_enable, 'write',
+            {'enable': 'true' if enable else 'false'})
+        stored = self._request_form(self._url_device_isolation_enable, 'read') or {}
+        if not isinstance(stored, dict) or self._str2bool(stored.get('enable')) != enable:
+            raise ClientException(
+                'Router accepted Device Isolation={} but did not store it'.format(enable))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).
