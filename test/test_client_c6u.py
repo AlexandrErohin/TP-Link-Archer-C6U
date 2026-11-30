@@ -812,6 +812,163 @@ class TestTPLinkClient(TestCase):
 
         self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
 
+    def test_get_status_skips_mlo_secondary_link_in_statistics(self) -> None:
+        """BE450: statistics rows for MLO radio links use a rotating LAA MAC (HA #416)."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "mlo_host_2g_enable": "on",
+        "mlo_host_5g_enable": "on",
+        "mlo_host_6g_enable": "off",
+        "access_devices_wireless_host": []
+    }
+}
+'''
+        response_game_accelerator = '''
+{
+    "data": [
+        {
+            "deviceName": "iPad",
+            "deviceTag": "mlo",
+            "isGuest": false,
+            "mac": "aa:bb:cc:dd:ee:10",
+            "ip": "192.168.0.50",
+            "onlineTime": 120
+        }
+    ],
+    "success": true
+}
+'''
+        # 06:... has the locally administered bit; empty type → UNKNOWN.
+        response_stats = '''
+{
+    "data": [
+        {"mac": "06:11:22:33:44:55", "type": "", "rxpkts": 0, "txpkts": 0},
+        {"mac": "aa:bb:cc:dd:ee:10", "type": "5GHz", "rxpkts": 10, "txpkts": 20}
+    ],
+    "success": true, "operator": "load"
+}
+'''
+        router_class = self.router_class
+        game_accelerator_path = self.game_accelerator_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == game_accelerator_path:
+                    return loads(response_game_accelerator)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                raise ClientException()
+
+        status = TPLinkRouterTest('', '').get_status()
+        self.assertEqual(len(status.devices), 1)
+        self.assertEqual(status.devices[0].macaddr, 'AA-BB-CC-DD-EE-10')
+        self.assertEqual(status.devices[0].type, Connection.HOST_MLO)
+        self.assertEqual(status.devices[0].packets_sent, 20)
+        self.assertEqual(status.devices[0].packets_received, 10)
+        self.assertEqual(status.wifi_clients_total, 1)
+        self.assertEqual(status.clients_total, 1)
+
+    def test_get_status_keeps_unknown_manufacturer_mac_in_statistics(self) -> None:
+        """Stale IoT/UNKNOWN rows with a vendor OUI must still be tracked (HA #416 ESP32 case)."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "mlo_host_2g_enable": "on",
+        "access_devices_wireless_host": []
+    }
+}
+'''
+        # AC:... has U/L bit clear (universally administered).
+        response_stats = '''
+{
+    "data": [{"mac": "ac:11:22:33:44:55", "type": "", "rxpkts": 1, "txpkts": 2}],
+    "success": true, "operator": "load"
+}
+'''
+        router_class = self.router_class
+        game_accelerator_path = self.game_accelerator_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == game_accelerator_path:
+                    return []
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                raise ClientException()
+
+        status = TPLinkRouterTest('', '').get_status()
+        self.assertEqual(len(status.devices), 1)
+        self.assertEqual(status.devices[0].macaddr, 'AC-11-22-33-44-55')
+        self.assertEqual(status.devices[0].type, Connection.UNKNOWN)
+        self.assertEqual(status.wifi_clients_total, 1)
+
+    def test_get_status_merges_mac_formats_across_sources(self) -> None:
+        """Colon/dash and case differences must not create duplicate clients."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wireless_host": [
+            {"wire_type": "5G", "macaddr": "aa:bb:cc:dd:ee:ff",
+             "ipaddr": "192.168.1.10", "hostname": "phone"}
+        ]
+    }
+}
+'''
+        response_game_accelerator = '''
+{
+    "data": [
+        {"mac": "AA-BB-CC-DD-EE-FF", "deviceTag": "5G", "isGuest": false,
+         "ip": "192.168.1.10", "deviceName": "phone", "onlineTime": 10, "signal": -40}
+    ],
+    "success": true
+}
+'''
+        response_stats = '''
+{
+    "data": [{"mac": "aa-bb-cc-dd-ee-ff", "type": "5GHz", "rxpkts": 5, "txpkts": 6}],
+    "success": true, "operator": "load"
+}
+'''
+        router_class = self.router_class
+        game_accelerator_path = self.game_accelerator_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == game_accelerator_path:
+                    return loads(response_game_accelerator)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                raise ClientException()
+
+        status = TPLinkRouterTest('', '').get_status()
+        self.assertEqual(len(status.devices), 1)
+        self.assertEqual(status.devices[0].macaddr, 'AA-BB-CC-DD-EE-FF')
+        self.assertEqual(status.devices[0].signal, -40)
+        self.assertEqual(status.devices[0].packets_sent, 6)
+        self.assertEqual(status.wifi_clients_total, 1)
+
+    def test_is_locally_administered_mac(self) -> None:
+        self.assertTrue(self.router_class._is_locally_administered_mac('06-11-22-33-44-55'))
+        self.assertTrue(self.router_class._is_locally_administered_mac('02:00:00:00:00:01'))
+        self.assertFalse(self.router_class._is_locally_administered_mac('AC-11-22-33-44-55'))
+        self.assertFalse(self.router_class._is_locally_administered_mac('a8:bb:cc:dd:ee:ff'))
+
     def test_get_status_with_game_accelerator_fallback_values(self) -> None:
         response_status = '''
     {

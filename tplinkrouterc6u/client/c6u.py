@@ -491,9 +491,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         devices = {}
 
         def _add_device(conn: Connection, item: dict) -> None:
-            devices[item['macaddr']] = Device(conn, get_mac(item.get('macaddr', '00:00:00:00:00:00')),
-                                              get_ip(item['ipaddr']),
-                                              item['hostname'])
+            mac_key = str(get_mac(item.get('macaddr', '00:00:00:00:00:00')))
+            devices[mac_key] = Device(conn, get_mac(item.get('macaddr', '00:00:00:00:00:00')),
+                                      get_ip(item['ipaddr']),
+                                      item['hostname'])
 
         for item in data.get('access_devices_wired', []):
             type = self._map_wire_type(item.get('wire_type'))
@@ -519,8 +520,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 mac = item.get('mac')
                 if not mac:
                     continue
+                mac_key = str(get_mac(mac))
 
-                if mac not in devices:
+                if mac_key not in devices:
                     # History-only rows after disconnect often keep onlineTime 0 (AX23 / HA #106 class).
                     # Skip them so get_status().devices does not revive a departed client as active.
                     # A brand-new smart-only client may also briefly report 0 and appear on the next poll.
@@ -528,8 +530,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                     if online_time in (0, 0.0, '0', '0.0'):
                         continue
                     conn = self._map_wire_type(item.get('deviceTag'), not item.get('isGuest'))
-                    devices[mac] = Device(conn, get_mac(item.get('mac', '00:00:00:00:00:00')),
-                                          get_ip(item.get('ip', '0.0.0.0')), item.get('deviceName', ''))
+                    devices[mac_key] = Device(conn, get_mac(mac),
+                                              get_ip(item.get('ip', '0.0.0.0')), item.get('deviceName', ''))
                     # Clients only present in game_accelerator (e.g. MLO / 6G on GE800)
                     # are absent from access_devices_*; count them here like IoT.
                     if conn.is_iot():
@@ -541,7 +543,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                     elif conn.is_guest_wifi():
                         status.guest_clients_total += 1
 
-                device = devices[mac]
+                device = devices[mac_key]
                 device.down_speed = item.get('downloadSpeed', item.get('downSpeed'))
                 device.up_speed = item.get('uploadSpeed', item.get('upSpeed'))
                 device.tx_rate = item.get('txrate', item.get('txRate'))
@@ -557,14 +559,24 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         try:
             wireless_stats = self.request('admin/wireless?form=statistics', 'operation=load')
+            mlo_active = bool(
+                status.wifi_mlo_2g_enable or status.wifi_mlo_5g_enable or status.wifi_mlo_6g_enable
+                or any(device.type == Connection.HOST_MLO for device in devices.values()))
             for item in wireless_stats:
-                if item['mac'] not in devices:
+                mac_key = str(get_mac(item['mac']))
+                if mac_key not in devices:
+                    conn = self._map_wire_type(item.get('type'))
+                    # BE-series MLO secondary radio links (HA #416): randomized locally administered
+                    # MAC, no IP/hostname, unmapped type — skip so they do not inflate
+                    # wifi_clients_total or spawn dead device_tracker entities on each reconnect.
+                    # Manufacturer-OUI UNKNOWN rows (e.g. a stale IoT lease) are kept.
+                    if (conn == Connection.UNKNOWN and mlo_active
+                            and self._is_locally_administered_mac(mac_key)):
+                        continue
                     status.wifi_clients_total += 1
-                    type = self._map_wire_type(item.get('type'))
-                    devices[item['mac']] = Device(type, get_mac(item['mac']), get_ip('0.0.0.0'),
-                                                  '')
-                devices[item['mac']].packets_sent = item.get('txpkts')
-                devices[item['mac']].packets_received = item.get('rxpkts')
+                    devices[mac_key] = Device(conn, get_mac(item['mac']), get_ip('0.0.0.0'), '')
+                devices[mac_key].packets_sent = item.get('txpkts')
+                devices[mac_key].packets_received = item.get('rxpkts')
         except Exception:
             # WiFi might be disabled on the router, skip wireless statistics
             pass
@@ -1560,13 +1572,21 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         return str(v).lower() in ("yes", "true", "on", "1") if v is not None else None
 
     @staticmethod
+    def _is_locally_administered_mac(mac) -> bool:
+        """True when the U/L bit is set (randomized / MLO link MACs, private Wi-Fi addresses)."""
+        try:
+            return bool(int(str(mac).replace('-', ':').split(':')[0], 16) & 0x02)
+        except (ValueError, TypeError, IndexError):
+            return False
+
+    @staticmethod
     def _map_wire_type(data: str | None, host: bool = True) -> Connection:
         result = Connection.UNKNOWN
         if data is None:
             return result
         if data == 'wired':
             result = Connection.WIRED
-        if data.startswith('2.4'):
+        elif data.startswith('2.4'):
             result = Connection.HOST_2G if host else Connection.GUEST_2G
         elif data.startswith('5'):
             result = Connection.HOST_5G if host else Connection.GUEST_5G

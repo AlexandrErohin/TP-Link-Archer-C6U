@@ -51,7 +51,7 @@ class TplinkRouterProvider:
         """
         if username and '@' in username:
             raise AuthorizeError(
-                'For local login use admin or user and the local password; '
+                'For local login use `admin` or `user` and the local password; '
                 'TP-Link ID login is not supported')
 
         for client_name, client in TplinkRouterProvider.get_clients().items():
