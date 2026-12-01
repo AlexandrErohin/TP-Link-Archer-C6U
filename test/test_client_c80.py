@@ -537,6 +537,7 @@ class TestTPLinkClient(TestCase):
         self.assertTrue(status.wifi_2g_enable)
         self.assertTrue(status.wifi_5g_enable)
         self.assertTrue(status.ewan_connected)
+        self.assertEqual(status.internet_status, 'connected')
         self.assertEqual(status.wan_ipv4_uptime, 308149)
         self.assertEqual(status.mem_usage, None)
         self.assertEqual(status.cpu_usage, None)
@@ -664,6 +665,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.conn_type, 'Router/AP')
         self.assertTrue(status.wifi_2g_enable)
         self.assertIsNone(status.ewan_connected)
+        self.assertIsNone(status.internet_status)
         self.assertEqual(status.clients_total, 3)
         self.assertEqual(status.wifi_clients_total, 3)
         self.assertEqual(status.wired_total, 0)
@@ -869,6 +871,18 @@ class TestTPLinkClient(TestCase):
         status = client.get_status()
 
         self.assertFalse(status.ewan_connected)
+
+    def test_get_status_internet_disconnected(self) -> None:
+        # WAN internetDnsDetect 0 → internet_status 'disconnected' (DNS reachability, not ewan link)
+        status_dns_down = STATUS_RESPONSE_TEXT.replace('internetDnsDetect 1', 'internetDnsDetect 0', 1)
+        client = TplinkC80RouterTest('', '')
+        client.authorize()
+        client.set_encrypted_response(status_dns_down)
+
+        status = client.get_status()
+
+        self.assertEqual(status.internet_status, 'disconnected')
+        self.assertTrue(status.ewan_connected)
 
     def test_set_ewan_connect_link_up_and_down(self) -> None:
         # Capture from #227: wan -linkUp / wan -linkDown → response 00000

@@ -202,7 +202,7 @@ class TplinkC80Router(AbstractRouter):
             'gateway_ip': extract_value(data_blocks[wan_ip_request], "gateway "),
             'uptime': extract_value(data_blocks[wan_ip_request], "upTime "),
             'wan_status': extract_value(data_blocks[wan_ip_request], "status "),
-            'internet_status': extract_value(data_blocks[wan_ip_request], "internetDnsDetect "), # has value '0' or '1'
+            'internet_dns_detect': extract_value(data_blocks[wan_ip_request], "internetDnsDetect "),
         }
 
         wifi_status = {}
@@ -222,7 +222,7 @@ class TplinkC80Router(AbstractRouter):
         status._wan_ipv4_gateway = get_ip(network_info['gateway_ip'])
         status.wan_ipv4_uptime = int(network_info['uptime']) // 100
         status.ewan_connected = self._ewan_connected_from_status(network_info['wan_status'])
-        status.internet_status = network_info['internet_status']
+        status.internet_status = self._internet_status_from_dns_detect(network_info['internet_dns_detect'])
 
         status.wifi_2g_enable = wifi_status[Connection.HOST_2G]
         status.wifi_5g_enable = wifi_status[Connection.HOST_5G]
@@ -267,7 +267,7 @@ class TplinkC80Router(AbstractRouter):
         status._lan_ipv4_addr = get_ip(lan_info.get('ip') or self._host_ip())
         status._wan_ipv4_addr = get_ip(wan_info.get('ip') or self._host_ip())
         status.ewan_connected = self._ewan_connected_from_status(wan_info.get('status'))
-        status.internet_status = wan_info.get('internetDnsDetect')  # has value '0' or '1'
+        status.internet_status = self._internet_status_from_dns_detect(wan_info.get('internetDnsDetect'))
 
         gateway = wan_info.get('gateway') or lan_info.get('gateway')
         if gateway and gateway != '0.0.0.0':
@@ -620,6 +620,15 @@ class TplinkC80Router(AbstractRouter):
         if wan_status is None:
             return None
         return wan_status == '1'
+
+    @staticmethod
+    def _internet_status_from_dns_detect(value: str | None) -> str | None:
+        """Map C80 WAN internetDnsDetect ('0'/'1') to Status.internet_status strings."""
+        if value == '1':
+            return 'connected'
+        if value == '0':
+            return 'disconnected'
+        return None
 
     def _return_data_block(self, request_text: str) -> dict[str, str]:
         response_text = self._post_data(request_text)
