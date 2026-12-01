@@ -202,6 +202,7 @@ class TplinkC80Router(AbstractRouter):
             'gateway_ip': extract_value(data_blocks[wan_ip_request], "gateway "),
             'uptime': extract_value(data_blocks[wan_ip_request], "upTime "),
             'wan_status': extract_value(data_blocks[wan_ip_request], "status "),
+            'internet_status': extract_value(data_blocks[wan_ip_request], "internetDnsDetect "), # has value '0' or '1'
         }
 
         wifi_status = {}
@@ -221,6 +222,7 @@ class TplinkC80Router(AbstractRouter):
         status._wan_ipv4_gateway = get_ip(network_info['gateway_ip'])
         status.wan_ipv4_uptime = int(network_info['uptime']) // 100
         status.ewan_connected = self._ewan_connected_from_status(network_info['wan_status'])
+        status.internet_status = network_info['internet_status']
 
         status.wifi_2g_enable = wifi_status[Connection.HOST_2G]
         status.wifi_5g_enable = wifi_status[Connection.HOST_5G]
@@ -265,6 +267,7 @@ class TplinkC80Router(AbstractRouter):
         status._lan_ipv4_addr = get_ip(lan_info.get('ip') or self._host_ip())
         status._wan_ipv4_addr = get_ip(wan_info.get('ip') or self._host_ip())
         status.ewan_connected = self._ewan_connected_from_status(wan_info.get('status'))
+        status.internet_status = wan_info.get('internetDnsDetect')  # has value '0' or '1'
 
         gateway = wan_info.get('gateway') or lan_info.get('gateway')
         if gateway and gateway != '0.0.0.0':
