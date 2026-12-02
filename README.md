@@ -43,6 +43,7 @@ from tplinkrouterc6u import (
     TPLinkXDRClient,
     TPLinkDecoClient,
     TplinkDecoSGRouter,  # Mercusys Halo / Deco with SG encryption (e.g. H60XR)
+    TplinkHaloH50GRouter,  # Mercusys Halo with ?code=7 login (e.g. H50G)
     TplinkDecoE4RRouter,
     TPLinkEAP115Client,
     TPLinkCPE210Client,
@@ -1087,6 +1088,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Halo H25BE 1.0
 - Halo H3000x 1.0
 - Halo H47BE 2.0
+- Halo H50G 1.0
 - Halo H60XR 1.0
 - Halo H80X 1.0
 - MB118-4G v1.0
