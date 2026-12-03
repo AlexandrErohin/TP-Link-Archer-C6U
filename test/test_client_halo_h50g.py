@@ -178,14 +178,12 @@ class TestTplinkHaloH50GRouter(TestCase):
         fake.logged_in = False  # e.g. the app logged in and took the single admin session
         self.assertEqual(client.get_firmware().model, 'H50G')
 
-    def test_set_wifi_and_logout(self) -> None:
+    def test_set_wifi_not_supported_and_logout(self) -> None:
         fake = FakeHalo()
-        fake.forms['/admin/wireless?form=wlan'] = {}
         client = self._client(fake)
         client.authorize()
-        client.set_wifi(Connection.GUEST_2G, True)
-        self.assertIn(('/admin/wireless?form=wlan',
-                       {'operation': 'write', 'params': {'band2_4': {'guest': {'enable': True}}}}), fake.received)
+        with self.assertRaises(ClientException):
+            client.set_wifi(Connection.GUEST_2G, True)
         client.logout()
         self.assertFalse(fake.logged_in)
 

@@ -28,6 +28,7 @@ from tplinkrouterc6u.client.c80 import TplinkC80Router
 from tplinkrouterc6u.client.deco import TPLinkDecoClient
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
 from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.package_enum import Connection
 
 
 class TplinkHaloH50GRouter(TPLinkDecoClient):
@@ -87,6 +88,11 @@ class TplinkHaloH50GRouter(TPLinkDecoClient):
         if not self._code_request(16, 0, True, f'set {aes_key}').text.startswith('00000'):
             raise ClientException(f'{self.ROUTER_NAME} - AES key exchange failed')
         self._logged = True
+
+    def set_wifi(self, wifi: Connection, enable: bool) -> None:
+        # admin/wireless?form=wlan answers any operation (write/set/update) with error_code 0 and the
+        # unchanged config: the local web API is read-only for Wi-Fi, the app changes it over TMP.
+        raise ClientException(f'{self.ROUTER_NAME} - Wi-Fi can only be changed from the Mercusys app')
 
     def _reset_session(self) -> None:
         super()._reset_session()
