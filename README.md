@@ -206,8 +206,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh on C6U/SG; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets EasyMesh clients grouped by access point (C6U/SG/AX72/V1_11). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without EasyMesh; clients that do not implement it raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -408,9 +408,10 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | wired_ports | Deco wired port count | int, None |
 
 ### <a id="MeshApClients">MeshApClients</a>
-One EasyMesh access point with the clients it reports under `mesh_sclient_detail`
-(C6U / SG / AX72 / V1_11 via `get_mesh_clients()`). Use this to attribute
-`get_status()` devices to an AP (`ap_name` / satellite signal) by matching MAC.
+One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11 via `get_mesh_clients()`).
+Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
+by matching MAC.
 
 | Field | Description | Type |
 |---|---|---|
@@ -419,10 +420,13 @@ One EasyMesh access point with the clients it reports under `mesh_sclient_detail
 | macaddress | AP mac address | macaddress.EUI48, None |
 | macaddr_24g / macaddr_5g / macaddr_6g | AP radio mac addresses when the firmware reports them | str, None |
 | macaddress_24g / macaddress_5g / macaddress_6g | AP radio mac addresses | macaddress.EUI48, None |
+| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed when reported | int, None |
+| signal_level_24g / signal_level_5g / signal_level_6g | Per-band signal bar level when reported | int, None |
+| signal_strength_24g / signal_strength_5g / signal_strength_6g | Per-band signal strength when reported | int, None |
 | clients | clients associated with this AP | [[MeshClient]](#MeshClient) |
 
 ### <a id="MeshClient">MeshClient</a>
-A client under one EasyMesh AP (`mesh_nclient_list` entry).
+A client under one mesh AP (`mesh_nclient_list` entry).
 
 | Field | Description | Type |
 |---|---|---|
@@ -431,8 +435,9 @@ A client under one EasyMesh AP (`mesh_nclient_list` entry).
 | ipaddr | client ip address | str, None |
 | ipaddress | client ip address | ipaddress.IPv4Address, None |
 | hostname | client name | str, None |
-| connection_type | connection type, like - `2.4G` | str, None |
+| connection_type | connection type, like - `2.4G` (OneMesh main-node clients may use `wire_type`) | str, None |
 | guest | guest flag from the firmware, like - `NON_GUEST` | str, None |
+| device_type | device type from the firmware when present | str, None |
 | signal | signal strength | int, None |
 | rx_rate / tx_rate | PHY rates (Mbps) when present | int, None |
 | is_wired | whether the client is wired | bool, None |

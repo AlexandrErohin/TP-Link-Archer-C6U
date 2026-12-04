@@ -36,6 +36,7 @@ class TestTPLinkClient(TestCase):
     firmware_path = 'admin/firmware?form=upgrade'
     game_accelerator_path = 'admin/smart_network?form=game_accelerator'
     easymesh_device_list_path = 'admin/easymesh_network?form=get_mesh_device_list_all'
+    onemesh_topology_path = 'admin/onemesh_network?form=mesh_topology'
     openvpn_config_path = 'admin/openvpn?form=config'
     pptpd_config_path = 'admin/pptpd?form=config'
     vpn_uses_data_param = True
@@ -1436,16 +1437,19 @@ class TestTPLinkClient(TestCase):
 
         self.assertEqual(client.get_mesh_nodes(), [])
         self.assertFalse(client._easymesh)
-        # Once the flag is cleared the form is not requested again
+        self.assertFalse(client._onemesh)
+        # Once both flags are cleared the forms are not requested again
         self.assertEqual(client.get_mesh_nodes(), [])
 
     def test_get_mesh_nodes_empty_response(self) -> None:
         router_class = self.router_class
         easymesh_device_list_path = self.easymesh_device_list_path
+        calls: list[str] = []
 
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append(path)
                 if path == easymesh_device_list_path:
                     return []
                 raise ClientException()
@@ -1454,6 +1458,11 @@ class TestTPLinkClient(TestCase):
 
         self.assertEqual(client.get_mesh_nodes(), [])
         self.assertTrue(client._easymesh)
+        self.assertTrue(client._onemesh)
+        self.assertEqual(calls, [easymesh_device_list_path])
+        # Empty EasyMesh must not fall through to OneMesh on later polls either
+        self.assertEqual(client.get_mesh_nodes(), [])
+        self.assertEqual(calls, [easymesh_device_list_path, easymesh_device_list_path])
 
     def test_get_mesh_clients(self) -> None:
         response_easymesh_list = '''
@@ -1598,7 +1607,147 @@ class TestTPLinkClient(TestCase):
         client = TPLinkRouterTest('', '')
         self.assertEqual(client.get_mesh_clients(), [])
         self.assertFalse(client._easymesh)
+        self.assertFalse(client._onemesh)
         self.assertEqual(client.get_mesh_clients(), [])
+
+    def test_get_mesh_nodes_onemesh(self) -> None:
+        response_onemesh = '''
+{
+    "success": true,
+    "data": {
+        "mac": "24-00-00-00-00-18",
+        "ip": "192.168.0.1",
+        "name": "AX11000",
+        "model": "Archer AX11000",
+        "device_type": "WirelessRouter",
+        "mesh_nclient_num": 37,
+        "mesh_sclient_list": [
+            {
+                "mac": "60-00-00-00-00-F5",
+                "ip": "192.168.0.2",
+                "name": "RE705X",
+                "model": "RE705X",
+                "status": "connected",
+                "device_type": "RangeExtender",
+                "mesh_nclient_num": 15,
+                "signal_strength": 3
+            }
+        ]
+    }
+}
+'''
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no easymesh')
+                if path == onemesh_topology_path:
+                    return loads(response_onemesh)['data']
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        nodes = client.get_mesh_nodes()
+
+        self.assertFalse(client._easymesh)
+        self.assertTrue(client._onemesh)
+        self.assertEqual(len(nodes), 2)
+        self.assertEqual(nodes[0].role, 'main_router')
+        self.assertEqual(nodes[0].mesh_type, 'onemesh')
+        self.assertEqual(nodes[0].macaddr, '24-00-00-00-00-18')
+        self.assertEqual(nodes[0].client_num, 37)
+        self.assertTrue(nodes[0].is_main_router)
+        self.assertEqual(nodes[1].role, 'extender')
+        self.assertEqual(nodes[1].macaddr, '60-00-00-00-00-F5')
+        self.assertEqual(nodes[1].parent_macaddr, '24-00-00-00-00-18')
+        self.assertEqual(nodes[1].client_num, 15)
+        self.assertEqual(nodes[1].signal_level, 3)
+        self.assertEqual(nodes[1].status, 'connected')
+
+    def test_get_mesh_clients_onemesh(self) -> None:
+        response_onemesh = '''
+{
+    "success": true,
+    "data": {
+        "mac": "24-00-00-00-00-18",
+        "name": "AX11000",
+        "mesh_nclient_list": [
+            {"mac": "34-00-00-00-00-A8", "name": "phone", "ip": "192.168.0.10",
+             "wire_type": "2.4G", "guest": "NON_GUEST", "device_type": "phone"},
+            {"name": "missing-mac-skipped"}
+        ],
+        "mesh_sclient_list": [
+            {
+                "mac": "60-00-00-00-00-F5",
+                "name": "RE705X",
+                "mac_24g": "60-00-00-00-00-F6",
+                "mac_5g": "60-00-00-00-00-F7",
+                "link_speed_24g": 229400,
+                "link_speed_5g": "1134300",
+                "mesh_nclient_list": [
+                    {"mac": "E8-00-00-00-00-BE", "name": "laptop", "ip": "192.168.0.20",
+                     "connection_type": "5G", "device_type": "pc"}
+                ]
+            }
+        ]
+    }
+}
+'''
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no easymesh')
+                if path == onemesh_topology_path:
+                    return loads(response_onemesh)['data']
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        result = client.get_mesh_clients()
+
+        self.assertFalse(client._easymesh)
+        self.assertTrue(client._onemesh)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0].name, 'AX11000')
+        self.assertEqual(result[0].macaddr, '24-00-00-00-00-18')
+        self.assertEqual(len(result[0].clients), 1)
+        self.assertEqual(result[0].clients[0].hostname, 'phone')
+        self.assertEqual(result[0].clients[0].connection_type, '2.4G')
+        self.assertEqual(result[0].clients[0].device_type, 'phone')
+        self.assertEqual(result[1].name, 'RE705X')
+        self.assertEqual(result[1].macaddr_24g, '60-00-00-00-00-F6')
+        self.assertEqual(result[1].link_speed_24g, 229400)
+        self.assertEqual(result[1].link_speed_5g, 1134300)
+        self.assertEqual(len(result[1].clients), 1)
+        self.assertEqual(result[1].clients[0].connection_type, '5G')
+        self.assertEqual(result[1].clients[0].device_type, 'pc')
+
+    def test_get_mesh_clients_onemesh_empty_payload(self) -> None:
+        """Falsy OneMesh payload must return [] without UnboundLocalError."""
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no easymesh')
+                if path == onemesh_topology_path:
+                    return None
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertEqual(client.get_mesh_clients(), [])
+        self.assertFalse(client._easymesh)
+        self.assertTrue(client._onemesh)
 
     def test_get_status_with_perf_request(self) -> None:
         response_status = '''

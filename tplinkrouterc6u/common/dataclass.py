@@ -215,12 +215,13 @@ class MeshNode:
 
 @dataclass
 class MeshClient:
-    """A client associated with one EasyMesh access point (``mesh_nclient_list``)."""
+    """A client associated with one mesh access point (``mesh_nclient_list``)."""
     _macaddr: EUI48 | None = None
     _ipaddr: IPv4Address | None = None
     hostname: str | None = None
     connection_type: str | None = None
     guest: str | None = None
+    device_type: str | None = None
     signal: int | None = None
     rx_rate: int | None = None
     tx_rate: int | None = None
@@ -245,10 +246,7 @@ class MeshClient:
 
 @dataclass
 class MeshApClients:
-    """A mesh AP with the clients reported 
-    under ``mesh_sclient_detail`` (EasyMesh) 
-    or ``mesh_nclient_list`` from main response (OneMesh)
-    """
+    """A mesh AP with clients from EasyMesh ``mesh_sclient_detail`` or OneMesh topology."""
     name: str | None = None
     _macaddr: EUI48 | None = None
     _macaddr_24g: EUI48 | None = None

@@ -6,6 +6,7 @@
 
 - **MR / VR:** `get_status()` sets `Status.internet_status` from the enabled `WAN_IP_CONN.connectionStatus` (lowercased: `connected`, `connecting`, `disconnected`, …); missing value stays `None`. Ethernet WAN `ewan_connected` compares that status case-insensitively and tolerates a missing field. ([#289](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/289)).
 - **Halo H50G:** `TplinkHaloH50GRouter` for Mercusys Halo H50G (vxWorks-style `?code=7` login + Deco data API). Auto-detected before `TPLinkDecoClient`. Local `admin/wireless?form=wlan` is read-only, so `set_wifi()` raises `NotImplementedError`; reboot reuses the Deco `mac_list` payload (not verified on hardware). ([#290](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/290)).
+- **C6U / SG / AX72 / V1_11:** `get_mesh_nodes()` / `get_mesh_clients()` fall back to OneMesh `admin/onemesh_network?form=mesh_topology` when EasyMesh is unavailable (e.g. Archer AX11000). EasyMesh empty lists do not probe OneMesh; each stack has its own latch. `MeshApClients` gains optional link/signal fields; `MeshClient.device_type` is populated when the firmware sends it. ([#292](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/292), [HA #447](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/447)).
 
 ## [5.44.0] - 2026-12-01
 
