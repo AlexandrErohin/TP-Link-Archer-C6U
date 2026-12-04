@@ -1993,6 +1993,7 @@ name=wlan1
         status = client.get_status()
 
         self.assertTrue(status.ewan_connected)
+        self.assertEqual(status.internet_status, 'connected')
         self.assertEqual(status.wan_ipv4_addr, '192.168.30.55')
         self.assertEqual(status.conn_type, 'ipoe_1_d')
 
@@ -2026,6 +2027,7 @@ name=wlan1
         status = client.get_status()
 
         self.assertFalse(status.ewan_connected)
+        self.assertEqual(status.internet_status, 'disconnected')
 
     def test_get_status_ewan_none_without_eth_ifname(self) -> None:
         response = '''[1,1,0,0,0,0]0
@@ -2055,6 +2057,113 @@ name=wlan1
         status = client.get_status()
 
         self.assertIsNone(status.ewan_connected)
+        self.assertIsNone(status.internet_status)
+
+    def test_get_status_internet_status_lte_only(self) -> None:
+        """Enabled LTE WAN sets internet_status; ewan_connected stays None without eth."""
+        response = '''[1,1,0,0,0,0]0
+X_TP_MACAddress=a0:28:84:de:dd:5c
+IPInterfaceIPAddress=192.168.4.1
+[2,1,1,0,0,0]1
+enable=0
+MACAddress=
+externalIPAddress=0.0.0.0
+defaultGateway=0.0.0.0
+name=ipoe_1_d
+connectionStatus=Disconnected
+X_TP_IfName=eth1.0
+[3,1,1,0,0,0]1
+enable=1
+MACAddress=bf:75:44:4c:dc:9e
+externalIPAddress=10.20.30.40
+defaultGateway=10.20.30.1
+name=LTE
+connectionStatus=Connected
+X_TP_IfName=lte0
+[1,1,0,0,0,0]2
+enable=1
+X_TP_Band=2.4GHz
+[1,1,0,0,0,0]3
+enable=0
+name=wlan1
+[error]0
+
+'''
+
+        class TPLinkMRClientTest(TPLinkMRClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                return 200, response
+
+        client = TPLinkMRClientTest('', '')
+        status = client.get_status()
+
+        self.assertIsNone(status.ewan_connected)
+        self.assertEqual(status.internet_status, 'connected')
+        self.assertEqual(status.conn_type, 'LTE')
+
+    def test_get_status_internet_status_connecting(self) -> None:
+        response = '''[1,1,0,0,0,0]0
+X_TP_MACAddress=a0:28:84:de:dd:5c
+IPInterfaceIPAddress=192.168.4.1
+[1,1,1,0,0,0]1
+enable=1
+MACAddress=bf:75:44:4c:dc:9e
+externalIPAddress=0.0.0.0
+defaultGateway=0.0.0.0
+name=ipoe_1_d
+connectionStatus=Connecting
+X_TP_IfName=eth1.0
+[1,1,0,0,0,0]2
+enable=1
+X_TP_Band=2.4GHz
+[1,1,0,0,0,0]3
+enable=0
+name=wlan1
+[error]0
+
+'''
+
+        class TPLinkMRClientTest(TPLinkMRClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                return 200, response
+
+        client = TPLinkMRClientTest('', '')
+        status = client.get_status()
+
+        self.assertFalse(status.ewan_connected)
+        self.assertEqual(status.internet_status, 'connecting')
+
+    def test_get_status_ewan_missing_connection_status(self) -> None:
+        """Missing connectionStatus must not crash eth WAN parsing; fields stay unset/false."""
+        response = '''[1,1,0,0,0,0]0
+X_TP_MACAddress=a0:28:84:de:dd:5c
+IPInterfaceIPAddress=192.168.4.1
+[1,1,1,0,0,0]1
+enable=1
+MACAddress=bf:75:44:4c:dc:9e
+externalIPAddress=192.168.30.55
+defaultGateway=192.168.30.1
+name=ipoe_1_d
+X_TP_IfName=eth1.0
+[1,1,0,0,0,0]2
+enable=1
+X_TP_Band=2.4GHz
+[1,1,0,0,0,0]3
+enable=0
+name=wlan1
+[error]0
+
+'''
+
+        class TPLinkMRClientTest(TPLinkMRClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                return 200, response
+
+        client = TPLinkMRClientTest('', '')
+        status = client.get_status()
+
+        self.assertFalse(status.ewan_connected)
+        self.assertIsNone(status.internet_status)
 
     def test_set_ewan_connect_renew(self) -> None:
         wan_common_response = '''[1,0,0,0,0,0]0

@@ -1,5 +1,11 @@
 # Changelog
 
+## [UNRELEASED]
+
+### Added
+
+- **MR / VR:** `get_status()` sets `Status.internet_status` from the enabled `WAN_IP_CONN.connectionStatus` (lowercased: `connected`, `connecting`, `disconnected`, …); missing value stays `None`. Ethernet WAN `ewan_connected` compares that status case-insensitively and tolerates a missing field. ([#289](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/289)).
+
 ## [5.44.0] - 2026-12-01
 
 ### Added

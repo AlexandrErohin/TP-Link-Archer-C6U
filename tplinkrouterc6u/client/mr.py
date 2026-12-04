@@ -191,9 +191,10 @@ class TPLinkMRClientBase(AbstractRouter):
             status._wan_ipv4_addr = get_ip(item['externalIPAddress'])
             status._wan_ipv4_gateway = get_ip(item['defaultGateway'])
             status.conn_type = item.get('name', '')
-            status.internet_status = item.get('connectionStatus')
+            conn_status = item.get('connectionStatus')
+            status.internet_status = conn_status.lower() if conn_status else None
             if 'eth' in item.get('X_TP_IfName', ''):
-                status.ewan_connected = item.get('connectionStatus').lower() == 'connected'
+                status.ewan_connected = (conn_status or '').lower() == 'connected'
 
         if values['2'].__class__ != list:
             status.wifi_2g_enable = bool(int(values['2']['enable']))
