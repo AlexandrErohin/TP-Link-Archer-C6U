@@ -7,6 +7,7 @@ For example
  - [Class for routers C80|C6V4 series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/c80.py#L87)
  - [Class for Archer MR515 (C80 protocol + LTE)](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/mr515.py#L8)
  - [Class for routers DECO series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/deco.py#L15)
+ - [Class for Mercusys Halo H50G (code=7 login)](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/halo_h50g.py#L34)
  - [Class for routers AX series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/c6u.py#L478)
  - [Class for routers MR and VR series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/mr.py#L590)
  - [Class for routers VR1200 series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/vr.py#L8)

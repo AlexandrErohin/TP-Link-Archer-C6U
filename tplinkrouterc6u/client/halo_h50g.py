@@ -92,7 +92,8 @@ class TplinkHaloH50GRouter(TPLinkDecoClient):
     def set_wifi(self, wifi: Connection, enable: bool) -> None:
         # admin/wireless?form=wlan answers any operation (write/set/update) with error_code 0 and the
         # unchanged config: the local web API is read-only for Wi-Fi, the app changes it over TMP.
-        raise ClientException(f'{self.ROUTER_NAME} - Wi-Fi can only be changed from the Mercusys app')
+        raise NotImplementedError(
+            f'{self.ROUTER_NAME} - Wi-Fi can only be changed from the Mercusys app')
 
     def _reset_session(self) -> None:
         super()._reset_session()

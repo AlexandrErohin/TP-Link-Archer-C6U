@@ -57,7 +57,8 @@ class FakeHalo:
             '/admin/client?form=client_list': CLIENT_LIST,
             '/admin/wireless?form=wlan': WLAN,
             '/admin/network?form=wan_ipv4': WAN,
-            '/admin/network?form=performance': {'cpu_usage': '0.31', 'mem_usage': '0.58'},
+            '/admin/device?form=system': {},
+            '/admin/network?form=performance': {'cpu_usage': 0.31, 'mem_usage': 0.58},
         }
         self.received = []
         self.verify = True
@@ -165,7 +166,8 @@ class TestTplinkHaloH50GRouter(TestCase):
         self.assertTrue(status.wifi_2g_enable)
         self.assertFalse(status.guest_2g_enable)
         self.assertTrue(status.guest_5g_enable)
-        self.assertEqual(status.cpu_usage, '0.31')
+        self.assertEqual(status.cpu_usage, 0.31)
+        self.assertEqual(status.mem_usage, 0.58)
         self.assertEqual(status.devices[0].type, Connection.HOST_5G)
         self.assertEqual(status.devices[0].macaddress, EUI48('5C-17-CF-A2-69-18'))
         self.assertEqual(status.devices[0].hostname, 'phone')
@@ -178,11 +180,27 @@ class TestTplinkHaloH50GRouter(TestCase):
         fake.logged_in = False  # e.g. the app logged in and took the single admin session
         self.assertEqual(client.get_firmware().model, 'H50G')
 
+    def test_reboot_sends_mac_list(self) -> None:
+        """reboot() reuses the Deco mac_list payload (not verified on H50G hardware)."""
+        fake = FakeHalo()
+        client = self._client(fake)
+        client.authorize()
+        fake.received.clear()
+        client.reboot()
+        reboot_calls = [(form, body) for form, body in fake.received
+                        if form == '/admin/device?form=system']
+        self.assertEqual(len(reboot_calls), 1)
+        self.assertEqual(reboot_calls[0][1]['operation'], 'reboot')
+        self.assertEqual(
+            reboot_calls[0][1]['params']['mac_list'],
+            [{'mac': '30-16-9D-ED-B8-1C'}, {'mac': '30-16-9D-ED-B8-5C'}],
+        )
+
     def test_set_wifi_not_supported_and_logout(self) -> None:
         fake = FakeHalo()
         client = self._client(fake)
         client.authorize()
-        with self.assertRaises(ClientException):
+        with self.assertRaises(NotImplementedError):
             client.set_wifi(Connection.GUEST_2G, True)
         client.logout()
         self.assertFalse(fake.logged_in)

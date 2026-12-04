@@ -5,6 +5,7 @@
 ### Added
 
 - **MR / VR:** `get_status()` sets `Status.internet_status` from the enabled `WAN_IP_CONN.connectionStatus` (lowercased: `connected`, `connecting`, `disconnected`, …); missing value stays `None`. Ethernet WAN `ewan_connected` compares that status case-insensitively and tolerates a missing field. ([#289](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/289)).
+- **Halo H50G:** `TplinkHaloH50GRouter` for Mercusys Halo H50G (vxWorks-style `?code=7` login + Deco data API). Auto-detected before `TPLinkDecoClient`. Local `admin/wireless?form=wlan` is read-only, so `set_wifi()` raises `NotImplementedError`; reboot reuses the Deco `mac_list` payload (not verified on hardware). ([#290](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/290)).
 
 ## [5.44.0] - 2026-12-01
 

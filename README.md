@@ -82,6 +82,9 @@ logger = Logger('test')
 # router = TplinkRE235BERouter('http://192.168.0.1', 'password', logger=logger)
 # PGW2440 (powerline Wi-Fi extender): local web password (plaintext); set_wifi is NotImplementedError.
 # router = TplinkPGW2440Router('http://192.168.0.1', 'password', logger=logger)
+# Halo H50G: local web password (plaintext); set_wifi is NotImplementedError (Wi-Fi only via Mercusys app).
+# reboot uses the Deco mac_list payload (same as the web UI; not verified on H50G hardware yet).
+# router = TplinkHaloH50GRouter('http://192.168.0.1', 'password', logger=logger)
 
 try:
     # Or: with router:  # authorize on enter, logout on exit
