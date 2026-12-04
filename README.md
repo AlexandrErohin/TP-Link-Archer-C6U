@@ -993,6 +993,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Archer BE600 v1.0
 - Archer BE800 v1.0
 - Archer BE805 (v1.0, v1.20)
+- Archer BE9300
 - Archer C1200 (v1.0, v2.0)
 - Archer C2300 (v1.0, v2.0)
 - Archer C24 (1.0, 2.0)
@@ -1027,6 +1028,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - CPE210 v2.0
 - CPE220 v3.0
 - Deco BE25 1.0
+- Deco BE65
 - Deco E4R 4.0
 - Deco M4 2.0
 - Deco M4R 2.0
@@ -1038,6 +1040,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Deco X50 v1.3
 - Deco X50-5G (1.20, 2.0)
 - Deco X55 1.0
+- Deco X58-4G
 - Deco X60 V3
 - Deco X90
 - Deco XE75 (v1.0, v2.0)
@@ -1054,12 +1057,14 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - NX510v v1.0
 - NX600 v2.0
 - PGW2440 v1.0 (firmware 1.0.4; Wi-Fi clients / firmware / LAN IP and MAC / reboot via `TplinkPGW2440Router`, plaintext local password)
+- RE200 (local password; reported working)
 - RE235BE v1.0 (firmware 1.0.16, access point mode, via `TplinkRE235BERouter`)
 - RE305 4.0
 - RE315 1.0
 - RE330 v1
 - RE365 v1.0 (firmware 1.0.4 Build 20200923 Rel. 36382; Wi-Fi clients / firmware / LAN MAC via `TplinkRE365Router`, plaintext local password)
 - RE505X v1.0
+- RE605X v2.0 (via `TplinkRE813XERouter` / RE LuCI family)
 - RE700X
 - RE705X v1.0
 - RE813XE v1.6
