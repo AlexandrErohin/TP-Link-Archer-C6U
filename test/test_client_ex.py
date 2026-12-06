@@ -1801,6 +1801,74 @@ class TestTPLinkEXClient(TestCase):
         self.assertTrue(client._ui_page_access_quirk)
         self.assertTrue(any(u.endswith('networkMap.htm') for u in client.pages))
 
+    def test_get_status_map_retry_not_latched_after_it_worked(self) -> None:
+        """Once hosts have come back (directly or via networkMap.htm), one degraded poll
+        (still empty after the map page) must not disable the retry, or every later poll
+        reports 0 clients until the client is recreated.
+        """
+        EMPTY_OID = '{"success":true,"errorcode":0}'
+        DEV2_ADT_LAN = ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.1.1","stack":"1,0,0,0,0,0"}],'
+                        '"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+        DEV2_ADT_WAN = ('{"data":[{"enable":"1","MACAddr":"BF-75-44-4C-DC-9E","connIPv4Address":"203.0.113.10",'
+                        '"connIPv4Gateway":"203.0.113.1","stack":"1,0,0,0,0,0"}],"operation":"gl",'
+                        '"oid":"DEV2_ADT_WAN","success":true}')
+        DEV2_ADT_WIFI_COMMON = ('{"data":[{"primaryEnable":"1","guestEnable":"0","stack":"1,0,0,0,0,0"}],'
+                                '"operation":"gl","oid":"DEV2_ADT_WIFI_COMMON","success":true}')
+        DEV2_HOST_ENTRY = ('{"data":[{"active":"1","X_TP_LanConnType":"1","physAddress":"66-E2-02-BD-B5-1B",'
+                           '"IPAddress":"192.168.1.20","hostName":"phone","stack":"1,0,0,0,0,0"}],"operation":"gl",'
+                           '"oid":"DEV2_HOST_ENTRY","success":true}')
+        DEV2_MEM_STATUS = ('{"data":{"total":"100","free":"40","stack":"0,0,0,0,0,0"},"operation":"go",'
+                           '"oid":"DEV2_MEM_STATUS","success":true}')
+        DEV2_PROC_STATUS = ('{"data":{"CPUUsage":"25","stack":"0,0,0,0,0,0"},"operation":"go",'
+                            '"oid":"DEV2_PROC_STATUS","success":true}')
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+            page = 'status'
+            degraded = False
+            needs_map_page = False
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET':
+                    if url.endswith('networkMap.htm'):
+                        self.page = 'networkMap'
+                    return 200, ''
+                if not data_str:
+                    raise ClientException()
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, DEV2_ADT_LAN
+                if 'DEV2_ADT_WAN' in data_str:
+                    return 200, DEV2_ADT_WAN
+                hosts_ok = not self.degraded and (self.page == 'networkMap' or not self.needs_map_page)
+                if 'DEV2_ADT_WIFI_COMMON' in data_str:
+                    return 200, DEV2_ADT_WIFI_COMMON if hosts_ok else EMPTY_OID
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, DEV2_HOST_ENTRY if hosts_ok else EMPTY_OID
+                if 'DEV2_MEM_STATUS' in data_str:
+                    return 200, DEV2_MEM_STATUS
+                if 'DEV2_PROC_STATUS' in data_str:
+                    return 200, DEV2_PROC_STATUS
+                raise ClientException()
+
+        for needs_map_page in (True, False):
+            with self.subTest(needs_map_page=needs_map_page):
+                client = TPLinkEXClientTest('', '')
+                client.needs_map_page = needs_map_page
+
+                # Poll 1: hosts come back (via the map page, or directly)
+                self.assertEqual(client.get_status().clients_total, 1)
+
+                # Poll 2: the router answers, but without hosts even after the map page
+                client.page = 'status'
+                client.degraded = True
+                self.assertEqual(client.get_status().clients_total, 0)
+                self.assertTrue(client._ui_page_retry_map)
+
+                # Poll 3: the router is fine again and the clients come back
+                client.page = 'status'
+                client.degraded = False
+                self.assertEqual(client.get_status().clients_total, 1)
+
     def test_get_status_page_retry_survives_transient_error(self) -> None:
         """A timeout on status.htm / networkMap.htm must not permanently disable retries (#257)."""
         EMPTY_OID = '{"success":true,"errorcode":0}'

@@ -98,6 +98,10 @@ class TPLinkEXClient(TPLinkMRClientBase):
         self._ui_page_retry_dhcp = True
         self._ui_page_retry_leases = True
         self._ui_page_access_quirk = False
+        # UI page retries whose data has come back at least once. Firmware that delivered
+        # the data has it, so a later empty answer is transient and must not latch the
+        # retry off for the lifetime of the client (all clients would vanish).
+        self._ui_page_proven = set()
         # EasyMesh association tables (VX231v); latch off when the OIDs are missing (e.g. EX920)
         self._easymesh_assoc_support = True
 
@@ -291,7 +295,8 @@ class TPLinkEXClient(TPLinkMRClientBase):
                     values[5] = mem_proc[1]
                     self._ui_page_access_quirk = True
                 if self._act_data_missing(values[4]) and self._act_data_missing(values[5]):
-                    self._ui_page_retry_status = False
+                    if 'status' not in self._ui_page_proven:
+                        self._ui_page_retry_status = False
             except Exception as e:
                 if self._logger:
                     self._logger.debug('TplinkRouter - EX - UI page retry (status.htm) failed: %s', e)
@@ -314,8 +319,10 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 if recovered:
                     self._ui_page_access_quirk = True
                 if self._act_data_missing(values[2]) and self._act_data_missing(values[3]):
-                    # Still no Wi-Fi/hosts after the map page → firmware lacks them
-                    self._ui_page_retry_map = False
+                    # Still no Wi-Fi/hosts after the map page → firmware lacks them,
+                    # unless they have come back before (then this answer is transient)
+                    if 'map' not in self._ui_page_proven:
+                        self._ui_page_retry_map = False
             except Exception as e:
                 if self._logger:
                     self._logger.debug('TplinkRouter - EX - UI page retry (networkMap.htm) failed: %s', e)
@@ -326,6 +333,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 self._request_ui_page('main/networkMap.htm')
             except Exception:
                 pass
+
+        if not self._act_data_missing(values[4]) or not self._act_data_missing(values[5]):
+            self._ui_page_proven.add('status')
+        if not self._act_data_missing(values[2]) or not self._act_data_missing(values[3]):
+            self._ui_page_proven.add('map')
 
         if values and self._act_data_missing(values[0]):
             # Same EasyMesh controller firmwares may also answer DEV2_ADT_LAN without data
@@ -474,11 +486,13 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 data = values[0] if values else None
                 if not self._act_data_missing(data):
                     self._ui_page_access_quirk = True
-                else:
+                elif 'dhcp' not in self._ui_page_proven:
                     self._ui_page_retry_dhcp = False
             except Exception as e:
                 if self._logger:
                     self._logger.debug('TplinkRouter - EX - UI page retry (dhcp.htm) failed: %s', e)
+        if not self._act_data_missing(data):
+            self._ui_page_proven.add('dhcp')
 
         ipv4_reservations = []
         for item in self._to_list(data):
@@ -507,11 +521,13 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 data = values[0] if values else None
                 if not self._act_data_missing(data):
                     self._ui_page_access_quirk = True
-                else:
+                elif 'leases' not in self._ui_page_proven:
                     self._ui_page_retry_leases = False
             except Exception as e:
                 if self._logger:
                     self._logger.debug('TplinkRouter - EX - UI page retry (networkMap.htm/leases) failed: %s', e)
+        if not self._act_data_missing(data):
+            self._ui_page_proven.add('leases')
 
         dhcp_leases = []
         for item in self._to_list(data):
