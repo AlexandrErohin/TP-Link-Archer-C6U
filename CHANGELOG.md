@@ -1,10 +1,31 @@
 # Changelog
 
-## [Unreleased]
+## [5.45.0] - 2026-12-04
+
+### Added
+
+- **MR / VR:** `get_status()` sets `Status.internet_status` from the enabled `WAN_IP_CONN.connectionStatus` (lowercased: `connected`, `connecting`, `disconnected`, …); missing value stays `None`. Ethernet WAN `ewan_connected` compares that status case-insensitively and tolerates a missing field. ([#289](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/289)).
+- **Halo H50G:** `TplinkHaloH50GRouter` for Mercusys Halo H50G (vxWorks-style `?code=7` login + Deco data API). Auto-detected before `TPLinkDecoClient`. Local `admin/wireless?form=wlan` is read-only, so `set_wifi()` raises `NotImplementedError`; reboot reuses the Deco `mac_list` payload (not verified on hardware). ([#290](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/290)).
+- **C6U / SG / AX72 / V1_11:** `get_mesh_nodes()` / `get_mesh_clients()` fall back to OneMesh `admin/onemesh_network?form=mesh_topology` when EasyMesh is unavailable (e.g. Archer AX11000). EasyMesh empty lists do not probe OneMesh; each stack has its own latch. `MeshApClients` gains optional link/signal fields; `MeshClient.device_type` is populated when the firmware sends it. ([#292](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/292), [HA #447](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/447)).
+
+## [5.44.0] - 2026-12-01
+
+### Added
+
+- **C6U / SG / AX72 / V1_11:** Security → Device Isolation via `admin/iot_security` — `get_device_isolation()` returns enable flag and isolated devices (`DeviceIsolationStatus` / `IsolatedDevice`); `set_device_isolation(enable)` toggles with `true`/`false` (not LuCI `on`/`off`, which AX55 silently stores as off) and re-reads to confirm. Form URLs omit `operation` so writes work on `TplinkRouterJson` heirs that keep a URL `operation` over the body. Verified on Archer AX55 v2.0 ([HA #463](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/463)).
+- **C6U / SG / AX72 / V1_11 / C5400X:** `get_status()` reads Network Map internet reachability from `admin/status?form=internet` into `Status.internet_status` (`connected`, `poor_connected`, …). Unsupported or empty answers latch `_internet_status` off so later polls skip the form. ([#287](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/287)).
+- **C80 / C24 / MR515:** `get_status()` maps WAN `internetDnsDetect` (`1`/`0`) to `Status.internet_status` (`connected` / `disconnected`) on both with-wifi and without-wifi paths; missing value stays `None`. ([#288](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/288)).
 
 ### Changed
 
 - **C6U / SG / AX72 / V1_11 (breaking):** `get_status()` no longer queries EasyMesh or sets `Device.ap_name` / mesh-derived `Device.signal` on status clients. Use `get_mesh_clients()` and merge by MAC instead. The `_easymesh` latch is now only set by `get_mesh_nodes()` / `get_mesh_clients()`, so routers without EasyMesh are not probed on every status poll. ([#286](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/286), [HA #468](https://github.com/AlexandrErohin/home-assistant-tplink-router/pull/468)).
+
+### Fixed
+
+- **C6U / SG / AX72 / V1_11:** `get_status()` skips BE-series MLO secondary radio rows from `admin/wireless?form=statistics` (locally administered MAC + `UNKNOWN` type while MLO is active), so they no longer inflate `wifi_clients_total` or spawn rotating-MAC trackers; MAC keys are normalized across access-device / game_accelerator / statistics sources; `_map_wire_type` uses `elif` for the `wired` branch. ([HA #416](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/416)).
+- **C5400X:** `TplinkC5400XRouter` accepts a plain local password (RSA PKCS#1 v1.5 via `login?form=login`, like the web UI); web-encrypted values (>= 200 chars) still pass through. `get_client()` after a PKCS#1 C1200 login turns on Traffic Monitor enrich when firmware model/hardware looks like C5400X. ([#252](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/252)).
+- **Provider:** `get_client()` raises `AuthorizeError` when `username` contains `@` (TP-Link ID email), with a hint to use `admin`/`user` and the local password.
+- **C6U / C5400X / C1200:** `request()` reports plain LuCI answers with `errorcode` / `success: false` and no `data` block as `Response with error` (including the `errorcode`), instead of the misleading `Router didn't respond with JSON` ([#159](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/159)).
 
 ## [5.43.0] - 2026-11-26
 

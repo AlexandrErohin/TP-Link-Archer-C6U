@@ -8,6 +8,7 @@ from Crypto.PublicKey import RSA
 from Crypto.Util.number import bytes_to_long, long_to_bytes
 from tplinkrouterc6u import (
     TplinkC1200Router,
+    TplinkC5400XRouter,
     WifiOffPeriod,
     Connection,
     ClientError,
@@ -456,6 +457,32 @@ class TestTPLinkC1200Client(TestCase):
         client.request('admin/wireless?form=guest&form=guest_5g_2', 'operation=write&guest_5g_2_enable=on')
         self.assertEqual(mock_post.call_args.args[0],
                          'http://192.168.0.1/cgi-bin/luci/;stok=stok/admin/wireless?form=guest&form=guest_5g_2')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_request_plain_luci_errorcode(self, mock_post) -> None:
+        """A plain LuCI error without a data block must surface errorcode, not
+        'Router didn't respond with JSON' (C5400X / issue #159)."""
+        response = Mock()
+        response.text = '{"errorcode": "no such callback", "success": false}'
+        response.json.return_value = {'errorcode': 'no such callback', 'success': False}
+        mock_post.return_value = response
+
+        client = TplinkC1200Router('http://192.168.0.1', 'secret')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        with self.assertRaises(ClientError) as ctx:
+            client.request('admin/dhcps?form=setting', 'operation=read')
+        message = str(ctx.exception)
+        self.assertIn('no such callback', message)
+        self.assertIn('Response with error', message)
+        self.assertNotIn("didn't respond with JSON", message)
+
+        self.assertEqual(
+            client.request('admin/dhcps?form=setting', 'operation=read', ignore_errors=True),
+            {'errorcode': 'no such callback', 'success': False},
+        )
 
     def test_set_wifi(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
@@ -1709,6 +1736,74 @@ class TestTPLinkC1200Login(TestCase):
                 client.authorize()
         self.assertFalse(client._pkcs1)
         self.assertEqual(router.logins, 1)
+
+
+class TestTPLinkC5400XLogin(TestCase):
+    def test_get_encrypted_password_passthrough_for_long_password(self) -> None:
+        password = 'x' * 200
+        client = TplinkC5400XRouter('http://192.168.0.1', password)
+        self.assertEqual(client._get_encrypted_password(), password)
+
+    @patch('tplinkrouterc6u.client.c5400x.EncryptionWrapper.rsa_encrypt', return_value='enc' * 70)
+    @patch('tplinkrouterc6u.client.c5400x.post')
+    def test_get_encrypted_password_encrypts_plaintext(self, mock_post, mock_rsa) -> None:
+        response = Mock()
+        response.json.return_value = {'data': {'password': ['nnhex', '10001']}}
+        mock_post.return_value = response
+
+        client = TplinkC5400XRouter('http://192.168.0.1', 'secret')
+        self.assertEqual(client._get_encrypted_password(), 'enc' * 70)
+        mock_post.assert_called_once()
+        self.assertEqual(mock_post.call_args.kwargs['params'], {'operation': 'read'})
+        mock_rsa.assert_called_once_with('secret', 'nnhex', '10001')
+
+    @patch('tplinkrouterc6u.client.c5400x.post', side_effect=OSError('unreachable'))
+    def test_get_encrypted_password_wraps_errors(self, _mock_post) -> None:
+        client = TplinkC5400XRouter('http://192.168.0.1', 'secret')
+        with self.assertRaises(ClientException) as ctx:
+            client._get_encrypted_password()
+        self.assertIn('RSA public key', str(ctx.exception))
+
+    @patch('tplinkrouterc6u.client.c5400x.post')
+    def test_authorize_plain_password(self, mock_post) -> None:
+        key = RSA.generate(1024)
+        nn, ee = format(key.n, 'x'), format(key.e, 'x')
+
+        def fake_post(url, params=None, **kwargs):
+            if params == {'operation': 'read'}:
+                body = {'success': True, 'data': {'password': [nn, ee]}}
+            else:
+                encrypted = bytes.fromhex(params['password'])
+                plain = PKCS1_v1_5.new(key).decrypt(encrypted, None)
+                self.assertEqual(plain, b'secret')
+                self.assertEqual(params['username'], 'admin')
+                body = {'success': True, 'data': {'stok': 'abc123'}}
+            response = Mock(status_code=200, text=dumps(body),
+                            headers={'set-cookie': 'sysauth=def456; path=/'})
+            response.json.return_value = body
+            return response
+
+        mock_post.side_effect = fake_post
+        client = TplinkC5400XRouter('http://192.168.0.1', 'secret')
+        client.authorize()
+        self.assertEqual(client._stok, 'abc123')
+        self.assertEqual(client._sysauth, 'def456')
+        self.assertTrue(client._logged)
+
+    @patch('tplinkrouterc6u.client.c5400x.post')
+    def test_authorize_web_encrypted_password(self, mock_post) -> None:
+        password = 'a' * 256
+        body = {'success': True, 'data': {'stok': 'abc123'}}
+        response = Mock(status_code=200, text=dumps(body),
+                        headers={'set-cookie': 'sysauth=def456; path=/'})
+        response.json.return_value = body
+        mock_post.return_value = response
+
+        client = TplinkC5400XRouter('http://192.168.0.1', password)
+        client.authorize()
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(mock_post.call_args.kwargs['params']['password'], password)
+        self.assertEqual(client._stok, 'abc123')
 
 
 if __name__ == "__main__":

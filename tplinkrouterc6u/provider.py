@@ -1,12 +1,13 @@
 from logging import Logger
 
 from tplinkrouterc6u.client.xdr import TPLinkXDRClient
-from tplinkrouterc6u.common.exception import ClientException
+from tplinkrouterc6u.common.exception import AuthorizeError, ClientException
 from tplinkrouterc6u.client.c6u import TplinkRouter, TplinkRouterV1_11
 from tplinkrouterc6u.client.ax72 import TplinkRouterAX72
 from tplinkrouterc6u.client.sg import TplinkRouterSG
 from tplinkrouterc6u.client.deco import TPLinkDecoClient
 from tplinkrouterc6u.client.deco_sg import TplinkDecoSGRouter
+from tplinkrouterc6u.client.halo_h50g import TplinkHaloH50GRouter
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from tplinkrouterc6u.client.mr import TPLinkMRClient, TPLinkMRClientGCM, TPLinkMR600Client
 from tplinkrouterc6u.client.c50 import TPLinkC50Client
@@ -49,6 +50,11 @@ class TplinkRouterProvider:
         get_client_safe() for a passive-first alternative that always returns a
         logged-in session.
         """
+        if username and '@' in username:
+            raise AuthorizeError(
+                'For local login use `admin` or `user` and the local password; '
+                'TP-Link ID login is not supported')
+
         for client_name, client in TplinkRouterProvider.get_clients().items():
             # C1200 supports() only reads the RSA key; it is checked by a real login below
             if client is TplinkC1200Router:
@@ -75,6 +81,15 @@ class TplinkRouterProvider:
                     'TplinkRouterProvider: authorize() succeeded for %s, client chosen: %s',
                     host, TplinkC1200Router.__name__,
                 )
+            # C1200 turns Traffic Monitor enrich off; C5400X needs it and reaches here with PKCS#1.
+            if router._pkcs1:
+                try:
+                    firmware = router.get_firmware()
+                    label = '{} {}'.format(firmware.model or '', firmware.hardware_version or '')
+                    if 'C5400X' in label.upper():
+                        router._status_traffic_enrich = True
+                except Exception:
+                    pass
             return router
         except Exception:
             pass
@@ -152,6 +167,7 @@ class TplinkRouterProvider:
             TPLinkVR400v2Client.__name__: TPLinkVR400v2Client,
             TPLinkMR600Client.__name__: TPLinkMR600Client,
             TplinkDecoSGRouter.__name__: TplinkDecoSGRouter,
+            TplinkHaloH50GRouter.__name__: TplinkHaloH50GRouter,
             TPLinkDecoClient.__name__: TPLinkDecoClient,
             TPLinkXDRClient.__name__: TPLinkXDRClient,
             TPLinkRClient.__name__: TPLinkRClient,

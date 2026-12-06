@@ -33,6 +33,7 @@ from tplinkrouterc6u.common.dataclass import (
     WifiSchedule,
 )
 from tplinkrouterc6u.common.helper import get_mac
+from tplinkrouterc6u.common.encryption import EncryptionWrapper
 from tplinkrouterc6u.common.exception import ClientError, ClientException
 from tplinkrouterc6u.client.c6u import TplinkBaseRouter
 
@@ -161,17 +162,55 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         return False
 
     def supports(self) -> bool:
+        # Provider keeps the web-encrypted path for auto-detect; plain passwords go through
+        # TplinkC1200Router (PKCS#1 fallback). Direct use of this class accepts a plain password.
         return len(self.password) >= 200
 
-    def authorize(self) -> None:
-        if len(self.password) < 200:
-            raise ClientException('You need to use web encrypted password instead. Check the documentation!')
+    def _get_encrypted_password(self) -> str:
+        """Return a password ready for the login form.
+
+        Already web-encrypted values (>= 200 hex chars) pass through. A plain local
+        password is RSA-encrypted with PKCS#1 v1.5 using the key from
+        ``login?form=login`` (same as the web UI / issue #252), so
+        ``TplinkC5400XRouter`` can be used without copying the browser value.
+        """
+        if len(self.password) >= 200:
+            return self.password
 
         url = '{}/cgi-bin/luci/;stok=/login?form=login'.format(self.host)
+        response = None
+        try:
+            response = post(
+                url,
+                params={'operation': 'read'},
+                headers=self._headers_login,
+                timeout=self.timeout,
+                verify=self._verify_ssl,
+            )
+            nn, ee = response.json()[self._data_block]['password']
+            return EncryptionWrapper.rsa_encrypt(self.password, nn, ee)
+        except ClientException:
+            raise
+        except ValueError as e:
+            error = 'TplinkRouter - C5400X - Password too long for PKCS#1 RSA encryption'
+            if self._logger:
+                self._logger.debug(error)
+            raise ClientException(error) from e
+        except Exception as e:
+            error = ('TplinkRouter - C5400X - Cannot fetch RSA public key for password '
+                     'encryption! Error - {}; Response - {}'
+                     .format(e, getattr(response, 'text', '')))
+            if self._logger:
+                self._logger.debug(error)
+            raise ClientException(error) from e
+
+    def authorize(self) -> None:
+        url = '{}/cgi-bin/luci/;stok=/login?form=login'.format(self.host)
+        password = self._get_encrypted_password()
 
         response = post(
             url,
-            params={'operation': 'login', 'username': self.username, 'password': self.password},
+            params={'operation': 'login', 'username': self.username, 'password': password},
             headers=self._headers_login,
             timeout=self.timeout,
             verify=self._verify_ssl,

@@ -15,6 +15,7 @@ class TestTPLinkClientV1_11(TestTPLinkClient):
     game_accelerator_path = 'admin/smart_network?form=game_accelerator&operation=loadDevice'
     easymesh_device_list_path = (
         'admin/easymesh_network?form=get_mesh_device_list_all&operation=read')
+    onemesh_topology_path = 'admin/onemesh_network?form=mesh_topology&operation=read'
     openvpn_config_path = 'admin/openvpn?form=config&operation=read'
     pptpd_config_path = 'admin/pptpd?form=config&operation=read'
     vpn_uses_data_param = False

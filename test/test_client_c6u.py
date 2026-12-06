@@ -24,6 +24,8 @@ from tplinkrouterc6u import (
     VpnClientDevice,
     AccessControlStatus,
     BlockedDevice,
+    DeviceIsolationStatus,
+    IsolatedDevice,
     RouterPortStatus,
 )
 from tplinkrouterc6u.common.exception import ClientError
@@ -34,6 +36,7 @@ class TestTPLinkClient(TestCase):
     firmware_path = 'admin/firmware?form=upgrade'
     game_accelerator_path = 'admin/smart_network?form=game_accelerator'
     easymesh_device_list_path = 'admin/easymesh_network?form=get_mesh_device_list_all'
+    onemesh_topology_path = 'admin/onemesh_network?form=mesh_topology'
     openvpn_config_path = 'admin/openvpn?form=config'
     pptpd_config_path = 'admin/pptpd?form=config'
     vpn_uses_data_param = True
@@ -810,6 +813,163 @@ class TestTPLinkClient(TestCase):
 
         self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
 
+    def test_get_status_skips_mlo_secondary_link_in_statistics(self) -> None:
+        """BE450: statistics rows for MLO radio links use a rotating LAA MAC (HA #416)."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "mlo_host_2g_enable": "on",
+        "mlo_host_5g_enable": "on",
+        "mlo_host_6g_enable": "off",
+        "access_devices_wireless_host": []
+    }
+}
+'''
+        response_game_accelerator = '''
+{
+    "data": [
+        {
+            "deviceName": "iPad",
+            "deviceTag": "mlo",
+            "isGuest": false,
+            "mac": "aa:bb:cc:dd:ee:10",
+            "ip": "192.168.0.50",
+            "onlineTime": 120
+        }
+    ],
+    "success": true
+}
+'''
+        # 06:... has the locally administered bit; empty type → UNKNOWN.
+        response_stats = '''
+{
+    "data": [
+        {"mac": "06:11:22:33:44:55", "type": "", "rxpkts": 0, "txpkts": 0},
+        {"mac": "aa:bb:cc:dd:ee:10", "type": "5GHz", "rxpkts": 10, "txpkts": 20}
+    ],
+    "success": true, "operator": "load"
+}
+'''
+        router_class = self.router_class
+        game_accelerator_path = self.game_accelerator_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == game_accelerator_path:
+                    return loads(response_game_accelerator)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                raise ClientException()
+
+        status = TPLinkRouterTest('', '').get_status()
+        self.assertEqual(len(status.devices), 1)
+        self.assertEqual(status.devices[0].macaddr, 'AA-BB-CC-DD-EE-10')
+        self.assertEqual(status.devices[0].type, Connection.HOST_MLO)
+        self.assertEqual(status.devices[0].packets_sent, 20)
+        self.assertEqual(status.devices[0].packets_received, 10)
+        self.assertEqual(status.wifi_clients_total, 1)
+        self.assertEqual(status.clients_total, 1)
+
+    def test_get_status_keeps_unknown_manufacturer_mac_in_statistics(self) -> None:
+        """Stale IoT/UNKNOWN rows with a vendor OUI must still be tracked (HA #416 ESP32 case)."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "mlo_host_2g_enable": "on",
+        "access_devices_wireless_host": []
+    }
+}
+'''
+        # AC:... has U/L bit clear (universally administered).
+        response_stats = '''
+{
+    "data": [{"mac": "ac:11:22:33:44:55", "type": "", "rxpkts": 1, "txpkts": 2}],
+    "success": true, "operator": "load"
+}
+'''
+        router_class = self.router_class
+        game_accelerator_path = self.game_accelerator_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == game_accelerator_path:
+                    return []
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                raise ClientException()
+
+        status = TPLinkRouterTest('', '').get_status()
+        self.assertEqual(len(status.devices), 1)
+        self.assertEqual(status.devices[0].macaddr, 'AC-11-22-33-44-55')
+        self.assertEqual(status.devices[0].type, Connection.UNKNOWN)
+        self.assertEqual(status.wifi_clients_total, 1)
+
+    def test_get_status_merges_mac_formats_across_sources(self) -> None:
+        """Colon/dash and case differences must not create duplicate clients."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wireless_host": [
+            {"wire_type": "5G", "macaddr": "aa:bb:cc:dd:ee:ff",
+             "ipaddr": "192.168.1.10", "hostname": "phone"}
+        ]
+    }
+}
+'''
+        response_game_accelerator = '''
+{
+    "data": [
+        {"mac": "AA-BB-CC-DD-EE-FF", "deviceTag": "5G", "isGuest": false,
+         "ip": "192.168.1.10", "deviceName": "phone", "onlineTime": 10, "signal": -40}
+    ],
+    "success": true
+}
+'''
+        response_stats = '''
+{
+    "data": [{"mac": "aa-bb-cc-dd-ee-ff", "type": "5GHz", "rxpkts": 5, "txpkts": 6}],
+    "success": true, "operator": "load"
+}
+'''
+        router_class = self.router_class
+        game_accelerator_path = self.game_accelerator_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == game_accelerator_path:
+                    return loads(response_game_accelerator)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                raise ClientException()
+
+        status = TPLinkRouterTest('', '').get_status()
+        self.assertEqual(len(status.devices), 1)
+        self.assertEqual(status.devices[0].macaddr, 'AA-BB-CC-DD-EE-FF')
+        self.assertEqual(status.devices[0].signal, -40)
+        self.assertEqual(status.devices[0].packets_sent, 6)
+        self.assertEqual(status.wifi_clients_total, 1)
+
+    def test_is_locally_administered_mac(self) -> None:
+        self.assertTrue(self.router_class._is_locally_administered_mac('06-11-22-33-44-55'))
+        self.assertTrue(self.router_class._is_locally_administered_mac('02:00:00:00:00:01'))
+        self.assertFalse(self.router_class._is_locally_administered_mac('AC-11-22-33-44-55'))
+        self.assertFalse(self.router_class._is_locally_administered_mac('a8:bb:cc:dd:ee:ff'))
+
     def test_get_status_with_game_accelerator_fallback_values(self) -> None:
         response_status = '''
     {
@@ -1277,16 +1437,19 @@ class TestTPLinkClient(TestCase):
 
         self.assertEqual(client.get_mesh_nodes(), [])
         self.assertFalse(client._easymesh)
-        # Once the flag is cleared the form is not requested again
+        self.assertFalse(client._onemesh)
+        # Once both flags are cleared the forms are not requested again
         self.assertEqual(client.get_mesh_nodes(), [])
 
     def test_get_mesh_nodes_empty_response(self) -> None:
         router_class = self.router_class
         easymesh_device_list_path = self.easymesh_device_list_path
+        calls: list[str] = []
 
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append(path)
                 if path == easymesh_device_list_path:
                     return []
                 raise ClientException()
@@ -1295,6 +1458,11 @@ class TestTPLinkClient(TestCase):
 
         self.assertEqual(client.get_mesh_nodes(), [])
         self.assertTrue(client._easymesh)
+        self.assertTrue(client._onemesh)
+        self.assertEqual(calls, [easymesh_device_list_path])
+        # Empty EasyMesh must not fall through to OneMesh on later polls either
+        self.assertEqual(client.get_mesh_nodes(), [])
+        self.assertEqual(calls, [easymesh_device_list_path, easymesh_device_list_path])
 
     def test_get_mesh_clients(self) -> None:
         response_easymesh_list = '''
@@ -1439,7 +1607,147 @@ class TestTPLinkClient(TestCase):
         client = TPLinkRouterTest('', '')
         self.assertEqual(client.get_mesh_clients(), [])
         self.assertFalse(client._easymesh)
+        self.assertFalse(client._onemesh)
         self.assertEqual(client.get_mesh_clients(), [])
+
+    def test_get_mesh_nodes_onemesh(self) -> None:
+        response_onemesh = '''
+{
+    "success": true,
+    "data": {
+        "mac": "24-00-00-00-00-18",
+        "ip": "192.168.0.1",
+        "name": "AX11000",
+        "model": "Archer AX11000",
+        "device_type": "WirelessRouter",
+        "mesh_nclient_num": 37,
+        "mesh_sclient_list": [
+            {
+                "mac": "60-00-00-00-00-F5",
+                "ip": "192.168.0.2",
+                "name": "RE705X",
+                "model": "RE705X",
+                "status": "connected",
+                "device_type": "RangeExtender",
+                "mesh_nclient_num": 15,
+                "signal_strength": 3
+            }
+        ]
+    }
+}
+'''
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no easymesh')
+                if path == onemesh_topology_path:
+                    return loads(response_onemesh)['data']
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        nodes = client.get_mesh_nodes()
+
+        self.assertFalse(client._easymesh)
+        self.assertTrue(client._onemesh)
+        self.assertEqual(len(nodes), 2)
+        self.assertEqual(nodes[0].role, 'main_router')
+        self.assertEqual(nodes[0].mesh_type, 'onemesh')
+        self.assertEqual(nodes[0].macaddr, '24-00-00-00-00-18')
+        self.assertEqual(nodes[0].client_num, 37)
+        self.assertTrue(nodes[0].is_main_router)
+        self.assertEqual(nodes[1].role, 'extender')
+        self.assertEqual(nodes[1].macaddr, '60-00-00-00-00-F5')
+        self.assertEqual(nodes[1].parent_macaddr, '24-00-00-00-00-18')
+        self.assertEqual(nodes[1].client_num, 15)
+        self.assertEqual(nodes[1].signal_level, 3)
+        self.assertEqual(nodes[1].status, 'connected')
+
+    def test_get_mesh_clients_onemesh(self) -> None:
+        response_onemesh = '''
+{
+    "success": true,
+    "data": {
+        "mac": "24-00-00-00-00-18",
+        "name": "AX11000",
+        "mesh_nclient_list": [
+            {"mac": "34-00-00-00-00-A8", "name": "phone", "ip": "192.168.0.10",
+             "wire_type": "2.4G", "guest": "NON_GUEST", "device_type": "phone"},
+            {"name": "missing-mac-skipped"}
+        ],
+        "mesh_sclient_list": [
+            {
+                "mac": "60-00-00-00-00-F5",
+                "name": "RE705X",
+                "mac_24g": "60-00-00-00-00-F6",
+                "mac_5g": "60-00-00-00-00-F7",
+                "link_speed_24g": 229400,
+                "link_speed_5g": "1134300",
+                "mesh_nclient_list": [
+                    {"mac": "E8-00-00-00-00-BE", "name": "laptop", "ip": "192.168.0.20",
+                     "connection_type": "5G", "device_type": "pc"}
+                ]
+            }
+        ]
+    }
+}
+'''
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no easymesh')
+                if path == onemesh_topology_path:
+                    return loads(response_onemesh)['data']
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        result = client.get_mesh_clients()
+
+        self.assertFalse(client._easymesh)
+        self.assertTrue(client._onemesh)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0].name, 'AX11000')
+        self.assertEqual(result[0].macaddr, '24-00-00-00-00-18')
+        self.assertEqual(len(result[0].clients), 1)
+        self.assertEqual(result[0].clients[0].hostname, 'phone')
+        self.assertEqual(result[0].clients[0].connection_type, '2.4G')
+        self.assertEqual(result[0].clients[0].device_type, 'phone')
+        self.assertEqual(result[1].name, 'RE705X')
+        self.assertEqual(result[1].macaddr_24g, '60-00-00-00-00-F6')
+        self.assertEqual(result[1].link_speed_24g, 229400)
+        self.assertEqual(result[1].link_speed_5g, 1134300)
+        self.assertEqual(len(result[1].clients), 1)
+        self.assertEqual(result[1].clients[0].connection_type, '5G')
+        self.assertEqual(result[1].clients[0].device_type, 'pc')
+
+    def test_get_mesh_clients_onemesh_empty_payload(self) -> None:
+        """Falsy OneMesh payload must return [] without UnboundLocalError."""
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no easymesh')
+                if path == onemesh_topology_path:
+                    return None
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertEqual(client.get_mesh_clients(), [])
+        self.assertFalse(client._easymesh)
+        self.assertTrue(client._onemesh)
 
     def test_get_status_with_perf_request(self) -> None:
         response_status = '''
@@ -2009,6 +2317,117 @@ class TestTPLinkClient(TestCase):
             client.unblock_device('02-00-00-00-00-01')
         self.assertIn('kept it', str(ctx.exception))
 
+    # Device Isolation (iot_security) from Archer AX55 v2.0; see HA #463.
+    DI_ENABLE_PATH = 'admin/iot_security?form=enable'
+    DI_LIST_PATH = 'admin/iot_security?form=isolated_list'
+    DI_LIST_ROW = {
+        'mac': '02-00-00-00-00-01',
+        'online': True,
+        'name': 'camera',
+        'device_type': 'camera',
+    }
+
+    def _device_isolation_router(self, enable=True, rows: list | None = None,
+                                 drop_writes: bool = False, list_error: str | None = None):
+        """Return (client, calls, state) for admin/iot_security forms."""
+        calls = []
+        table = [dict(r) for r in (rows if rows is not None else [self.DI_LIST_ROW])]
+        state = {'enable': enable}
+        router_class = self.router_class
+        enable_path = self.DI_ENABLE_PATH
+        list_path = self.DI_LIST_PATH
+        list_errorcode = list_error
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | list | None:
+                calls.append((path, data))
+                body = dict(parse_qsl(data))
+                op = body.get('operation')
+                if path == enable_path:
+                    if op == 'read':
+                        # Bare JSON without a success envelope, as on AX55.
+                        return {'enable': state['enable']}
+                    if op == 'write':
+                        if not drop_writes:
+                            # Firmware stores JSON bools / the literal strings true|false.
+                            state['enable'] = body.get('enable') in (True, 'true', 'True')
+                        return {}
+                    raise AssertionError('unexpected enable operation {}'.format(op))
+                if path != list_path:
+                    raise AssertionError('unexpected path {}'.format(path))
+                if list_errorcode is not None:
+                    return {'errorcode': list_errorcode}
+                if op == 'load':
+                    return [dict(r) for r in table]
+                if op == 'read':
+                    # Same mistake the web UI does not make: read is not valid here.
+                    return {'errorcode': 'no such callback'}
+                raise AssertionError('unexpected list operation {}'.format(op))
+
+        return TPLinkRouterTest('', ''), calls, state
+
+    def test_get_device_isolation(self) -> None:
+        client, calls, _ = self._device_isolation_router(enable=True)
+        status = client.get_device_isolation()
+        self.assertIsInstance(status, DeviceIsolationStatus)
+        self.assertTrue(status.enable)
+        self.assertEqual(len(status.devices), 1)
+        self.assertIsInstance(status.devices[0], IsolatedDevice)
+        self.assertEqual(status.devices[0].macaddr, '02-00-00-00-00-01')
+        self.assertEqual(status.devices[0].hostname, 'camera')
+        self.assertTrue(status.devices[0].online)
+        self.assertEqual(status.devices[0].device_type, 'camera')
+        self.assertEqual(calls, [
+            (self.DI_ENABLE_PATH, 'operation=read'),
+            (self.DI_LIST_PATH, 'operation=load'),
+        ])
+        # URL must not embed operation (breaks writes on TplinkRouterJson).
+        self.assertNotIn('operation=', self.DI_ENABLE_PATH)
+        self.assertNotIn('operation=', self.DI_LIST_PATH)
+
+        client, _, _ = self._device_isolation_router(enable=False, rows=[])
+        status = client.get_device_isolation()
+        self.assertFalse(status.enable)
+        self.assertEqual(status.devices, [])
+
+    def test_get_device_isolation_skips_empty_mac(self) -> None:
+        client, _, _ = self._device_isolation_router(rows=[
+            {'mac': '', 'name': 'no mac', 'online': False},
+            dict(self.DI_LIST_ROW),
+        ])
+        self.assertEqual([d.macaddr for d in client.get_device_isolation().devices],
+                         ['02-00-00-00-00-01'])
+
+    def test_get_device_isolation_list_error(self) -> None:
+        client, _, _ = self._device_isolation_router(list_error='no such callback')
+        with self.assertRaises(ClientError) as ctx:
+            client.get_device_isolation()
+        self.assertIn('no such callback', str(ctx.exception))
+
+    def test_set_device_isolation(self) -> None:
+        client, calls, state = self._device_isolation_router(enable=False)
+        client.set_device_isolation(True)
+        self.assertEqual(calls, [
+            (self.DI_ENABLE_PATH, 'operation=write&enable=true'),
+            (self.DI_ENABLE_PATH, 'operation=read'),
+        ])
+        self.assertTrue(state['enable'])
+
+        calls.clear()
+        client.set_device_isolation(False)
+        self.assertEqual(calls, [
+            (self.DI_ENABLE_PATH, 'operation=write&enable=false'),
+            (self.DI_ENABLE_PATH, 'operation=read'),
+        ])
+        self.assertFalse(state['enable'])
+
+    def test_set_device_isolation_not_persisted(self) -> None:
+        client, _, _ = self._device_isolation_router(enable=False, drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_device_isolation(True)
+        self.assertIn('did not store', str(ctx.exception))
+
     # Port status from Archer BE230 v1.2 (TplinkRouterV1_11); see issue #274.
     # lan1 is unconnected but the firmware still fills speed=10 / duplex=HALF.
     BE230_PORT_STATUS = [
@@ -2563,6 +2982,150 @@ class TestTPLinkClient(TestCase):
         client.request = tracking_request
         client.get_status()
         self.assertFalse(any('wan_ipv4_dynamic' in p for p in requested))
+
+    def test_get_status_internet_status(self) -> None:
+        """Network Map internet form maps internet_status (AX55 sample from #287)."""
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wired": [],
+        "access_devices_wireless_host": [],
+        "wireless_2g_enable": "on"
+    }
+}
+'''
+        response_stats = '''
+{"data": [], "timeout": false, "success": true, "operator": "load"}
+'''
+        internet = {
+            'wan_internet_status': 'connected',
+            'internet_status': 'connected',
+            'modem_internet_status': 'unplugged',
+        }
+        router_class = self.router_class
+        requested = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                requested.append((path, data))
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                if path == 'admin/status?form=internet':
+                    return dict(internet)
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        status = client.get_status()
+        self.assertEqual(status.internet_status, 'connected')
+        internet_reqs = [(p, d) for p, d in requested if p == 'admin/status?form=internet']
+        self.assertEqual(len(internet_reqs), 1)
+        self.assertEqual(internet_reqs[0][1], 'operation=read')
+
+        internet['internet_status'] = 'poor_connected'
+        internet['wan_internet_status'] = 'poor_connected'
+        status = client.get_status()
+        self.assertEqual(status.internet_status, 'poor_connected')
+
+    def test_get_status_internet_unsupported_disables_flag(self) -> None:
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wired": [],
+        "access_devices_wireless_host": [],
+        "wireless_2g_enable": "on"
+    }
+}
+'''
+        response_stats = '''
+{"data": [], "timeout": false, "success": true, "operator": "load"}
+'''
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                if path == 'admin/status?form=internet':
+                    raise ClientException('internet form not supported')
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertTrue(client._internet_status)
+        status = client.get_status()
+        self.assertFalse(client._internet_status)
+        self.assertIsNone(status.internet_status)
+
+        requested = []
+
+        def tracking_request(path, data, ignore_response=False, ignore_errors=False):
+            requested.append(path)
+            if path == 'admin/status?form=all&operation=read':
+                return loads(response_status)['data']
+            if path == 'admin/wireless?form=statistics':
+                return loads(response_stats)['data']
+            raise ClientException()
+
+        client.request = tracking_request
+        client.get_status()
+        self.assertFalse(any(p == 'admin/status?form=internet' for p in requested))
+
+    def test_get_status_internet_empty_response_disables_flag(self) -> None:
+        response_status = '''
+{
+    "success": true,
+    "data": {
+        "lan_macaddr": "06:e6:97:9e:23:f5",
+        "access_devices_wired": [],
+        "access_devices_wireless_host": [],
+        "wireless_2g_enable": "on"
+    }
+}
+'''
+        response_stats = '''
+{"data": [], "timeout": false, "success": true, "operator": "load"}
+'''
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/status?form=all&operation=read':
+                    return loads(response_status)['data']
+                if path == 'admin/wireless?form=statistics':
+                    return loads(response_stats)['data']
+                if path == 'admin/status?form=internet':
+                    return {}
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertTrue(client._internet_status)
+        status = client.get_status()
+        self.assertFalse(client._internet_status)
+        self.assertIsNone(status.internet_status)
+
+        requested = []
+
+        def tracking_request(path, data, ignore_response=False, ignore_errors=False):
+            requested.append(path)
+            if path == 'admin/status?form=all&operation=read':
+                return loads(response_status)['data']
+            if path == 'admin/wireless?form=statistics':
+                return loads(response_stats)['data']
+            raise ClientException()
+
+        client.request = tracking_request
+        client.get_status()
+        self.assertFalse(any(p == 'admin/status?form=internet' for p in requested))
 
     def test_set_ewan_connect_renew_and_release(self) -> None:
         check_url = ''
