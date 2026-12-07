@@ -589,24 +589,41 @@ class TPLinkMRClientBase(AbstractRouter):
     def _merge_response(response: str) -> dict:
         result = {}
         obj = {}
+        skip_obj = False
+        value_string = ''
         lines = response.split('\n')
         for line in lines:
             if line.startswith('['):
                 regexp = search(r'\[\d+,\d+,\d+,\d+,\d+,\d+](\d+)', line)
                 if regexp is not None:
-                    obj = {}
-                    index = regexp.group(1)
-                    item = result.get(index)
-                    if item is not None:
-                        if item.__class__ != list:
-                            result[index] = [item]
-                        result[index].append(obj)
-                    else:
-                        result[index] = obj
+                    if not skip_obj:
+                        obj = {}
+                        index = regexp.group(1)
+                        item = result.get(index)
+                        if item is not None:
+                            if item.__class__ != list:
+                                result[index] = [item]
+                            result[index].append(obj)
+                        else:
+                            result[index] = obj
+                else:
+                    # at last line of response ( [error]0 )
+                    if value_string:
+                        obj[key] = value_string
                 continue
             if '=' in line:
                 key, value = line.split('=', 1)
-                obj[key] = value
+                if key == 'topo':
+                    # don't create new obj, just build the value string
+                    skip_obj = True
+                    value_string += value
+                else:
+                    if skip_obj:
+                        obj[key] = value_string
+                        value_string = ''
+                        skip_obj = False
+                    else:
+                        obj[key] = value
 
         return result if result else []
 
