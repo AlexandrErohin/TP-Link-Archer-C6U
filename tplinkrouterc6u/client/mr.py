@@ -107,6 +107,7 @@ class TPLinkMRClientBase(AbstractRouter):
         self._ipv6_support = True
         self._usage_support = True
         self._onemesh = True
+        self._onemesh_probe = True
         self._url_rsa_key = 'cgi/getParm'
 
         self._encryption = EncryptionWrapperMR()
@@ -335,6 +336,16 @@ class TPLinkMRClientBase(AbstractRouter):
         ``get_mesh_nodes`` / ``get_mesh_clients`` calls skip the probe.
         """
         if self._onemesh:
+            if self._onemesh_probe:
+                self._onemesh_probe = False
+                try:
+                    acts = [self.ActItem(self.ActItem.GET, 'ONEMESH')]
+                    _, values = self.req_act(acts)
+                except:
+                    self._onemesh = False
+                if not values:
+                    self._onemesh = False
+                    return []
             try:
                 # Tests found that the SET is needed before reading the topology
                 acts = [self.ActItem(self.ActItem.SET, 'ONEMESH_RT', attrs=['action=1'])]
