@@ -15,6 +15,9 @@ from tplinkrouterc6u.common.dataclass import (
     Firmware,
     Status,
     Device,
+    MeshNode,
+    MeshApClients,
+    MeshClient,
     IPv4Reservation,
     IPv4DHCPLease,
     IPv4Status,
@@ -103,6 +106,8 @@ class TPLinkMRClientBase(AbstractRouter):
         self._seq = None
         self._ipv6_support = True
         self._usage_support = True
+        self._onemesh = True
+        self._onemesh_probe = True
         self._url_rsa_key = 'cgi/getParm'
 
         self._encryption = EncryptionWrapperMR()
@@ -322,6 +327,172 @@ class TPLinkMRClientBase(AbstractRouter):
         status.clients_total = status.wired_total + status.wifi_clients_total + status.guest_clients_total
 
         return status
+
+    def get_mesh_nodes(self) -> list[MeshNode]:
+        """Return nodes reported by the main OneMesh router.
+
+        Returns an empty list on routers that do not run OneMesh: they answer
+        the form with an error, which latches ``_onemesh`` off so later
+        ``get_mesh_nodes`` / ``get_mesh_clients`` calls skip the probe.
+        """
+        if self._onemesh:
+            if self._onemesh_probe:
+                self._onemesh_probe = False
+                try:
+                    acts = [self.ActItem(self.ActItem.GET, 'ONEMESH')]
+                    _, values = self.req_act(acts)
+                except:
+                    self._onemesh = False
+                if not values:
+                    self._onemesh = False
+                    return []
+            try:
+                # Tests found that the SET is needed before reading the topology
+                acts = [self.ActItem(self.ActItem.SET, 'ONEMESH_RT', attrs=['action=1'])]
+                _, values = self.req_act(acts)
+
+                acts = [self.ActItem(self.ActItem.GL, 'ONEMESH_TOPO'),]
+                _, topo_values = self.req_act(acts)
+
+            except Exception:
+                self._onemesh = False
+                return []
+
+            if topo_values:
+                # join multi-line response and convert to dict
+                topo_data = json_loads(''.join(d['topo'] for d in topo_values))
+                return self._parse_onemesh_nodes(topo_data) if topo_data else []
+        return []
+
+    def get_mesh_clients(self) -> list[MeshApClients]:
+        """Return mesh APs with the clients reported by each.
+
+        OneMesh returns nodes and clients in one ``mesh_topology`` payload. 
+        Returns an empty list on routers without OneMesh 
+        (same latch as ``get_mesh_nodes``).
+        """
+        if self._onemesh:
+            try:
+                # Tests found that the SET is needed before reading the topology
+                acts = [self.ActItem(self.ActItem.SET, 'ONEMESH_RT', attrs=['action=1'])]
+                _, values = self.req_act(acts)
+
+                acts = [self.ActItem(self.ActItem.GL, 'ONEMESH_TOPO'),]
+                _, topo_values = self.req_act(acts)
+
+            except Exception:
+                self._onemesh = False
+                return []
+
+            if topo_values:
+                # join multi-line response and convert to dict
+                topo_data = json_loads(''.join(d['topo'] for d in topo_values))
+                return self._parse_onemesh_clients(topo_data) if topo_data else []
+        return []
+
+    @staticmethod
+    def _mesh_optional_int(value) -> int | None:
+        try:
+            if value is None or (isinstance(value, str) and not value.strip()):
+                return None
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _mesh_item_list(value) -> list:
+        return value if isinstance(value, list) else []
+
+    def _parse_onemesh_nodes(self, data: dict) -> list[MeshNode]:
+        # Only fields also present on an EasyMesh device-list rows; 
+        # richer radio metrics come from get_mesh_clients().
+        mesh_nodes = []
+        main = MeshNode()
+        main._macaddr = get_mac(data['mac']) if data.get('mac') else None
+        main._ipaddr = get_ip(data['ip']) if data.get('ip') else None
+        main.name = data.get('name')
+        main.model = data.get('model')
+        main.role = 'master'
+        main.device_type = data.get('device_type')
+        main.mesh_type = 'onemesh'
+        main.client_num = self._mesh_optional_int(data.get('ncli_num'))
+        mesh_nodes.append(main)
+
+        for item in self._mesh_item_list(data.get('sclis')):
+            if not isinstance(item, dict):
+                continue
+            mesh_node = MeshNode()
+            mesh_node._macaddr = get_mac(item['mac']) if item.get('mac') else None
+            mesh_node._ipaddr = get_ip(item['ip']) if item.get('ip') else None
+            if main._macaddr is not None:
+                mesh_node._parent_macaddr = main._macaddr
+            mesh_node.name = item.get('name')
+            mesh_node.model = item.get('model')
+            mesh_node.role = 'extender'
+            mesh_node.device_type = item.get('device_type')
+            mesh_node.mesh_type = 'onemesh'
+            mesh_node.location = item.get('location')
+            mesh_node.client_num = self._mesh_optional_int(item.get('ncli_num'))
+            mesh_node.signal_level = self._mesh_optional_int(item.get('signal'))
+            mesh_nodes.append(mesh_node)
+
+        return mesh_nodes
+    
+    def _parse_onemesh_clients(self, data: dict) -> list[MeshApClients]:
+        mesh_sclient_data: list[MeshApClients] = []
+
+        clients: list[MeshClient] = []
+        # for each client on 'master' node
+        for item in self._mesh_item_list(data.get('nclis')):
+            if not isinstance(item, dict) or not item.get('mac'):
+                continue
+            client = MeshClient()
+            client._macaddr = get_mac(item['mac'])
+            if item.get('ip'):
+                client._ipaddr = get_ip(item['ip'])
+            client.hostname = item.get('name')
+            client.device_type = item.get('device_type')
+            clients.append(client)
+
+        if data.get('mac'):
+            ap_entry = MeshApClients()
+            ap_entry._macaddr = get_mac(data['mac'])
+            ap_entry.name = data.get('name')
+            ap_entry.clients = clients
+            mesh_sclient_data.append(ap_entry)
+
+        # For each extender/satellite
+        for ap in self._mesh_item_list(data.get('sclis')):
+            if not isinstance(ap, dict) or not ap.get('mac'):
+                continue
+            clients = []
+            for nclient in self._mesh_item_list(ap.get('nclis')):
+                if not isinstance(nclient, dict) or not nclient.get('mac'):
+                    continue
+                client = MeshClient()
+                client._macaddr = get_mac(nclient['mac'])
+                if nclient.get('ip'):
+                    client._ipaddr = get_ip(nclient['ip'])
+                client.hostname = nclient.get('name')
+                client.device_type = nclient.get('device_type')
+                clients.append(client)
+
+            ap_entry = MeshApClients()
+            ap_entry.name = ap.get('name')
+            ap_entry._macaddr = get_mac(ap['mac'])
+            if ap.get('mac_24g'):
+                ap_entry._macaddr_24g = get_mac(ap['mac_24g'])
+            if ap.get('mac_5g'):
+                ap_entry._macaddr_5g = get_mac(ap['mac_5g'])
+            if ap.get('mac_6g'):
+                ap_entry._macaddr_6g = get_mac(ap['mac_6g'])
+            ap_entry.link_speed_24g = self._mesh_optional_int(ap.get('link_speed_24g'))
+            ap_entry.link_speed_5g = self._mesh_optional_int(ap.get('link_speed_5g'))
+            ap_entry.link_speed_6g = self._mesh_optional_int(ap.get('link_speed_6g'))
+            ap_entry.clients = clients
+            mesh_sclient_data.append(ap_entry)
+
+        return mesh_sclient_data
 
     def get_ipv4_reservations(self) -> List[IPv4Reservation]:
         acts = [
