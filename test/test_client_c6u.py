@@ -1418,6 +1418,69 @@ class TestTPLinkClient(TestCase):
             self.assertIsNone(node.signal_level)
             self.assertIsNone(node.support_reboot)
 
+    def test_reboot_mesh_node(self) -> None:
+        router_class = self.router_class
+        calls: list[tuple[str, str]] = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append((path, data))
+                return {}
+
+        client = TPLinkRouterTest('', '')
+        client.reboot_mesh_node('5C-E9-31-27-C4-46')
+
+        self.assertEqual(len(calls), 1)
+        path, data = calls[0]
+        self.assertEqual(path, 'admin/easymesh_network?form=available_mesh_device_manage')
+        self.assertEqual(dict(parse_qsl(data)), {'operation': 'reboot', 'mac': '5C-E9-31-27-C4-46'})
+
+    def test_reboot_mesh_node_sends_mac_in_router_notation(self) -> None:
+        router_class = self.router_class
+        sent: list[dict] = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                sent.append(dict(parse_qsl(data)))
+                return {}
+
+        client = TPLinkRouterTest('', '')
+        client.reboot_mesh_node('5c:e9:31:27:c4:46')
+        client.reboot_mesh_node(str(EUI48('5c-e9-31-27-c4-46')))
+
+        self.assertEqual([item['mac'] for item in sent], ['5C-E9-31-27-C4-46'] * 2)
+
+    def test_reboot_mesh_node_rejects_invalid_mac(self) -> None:
+        router_class = self.router_class
+        calls: list[str] = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append(path)
+                return {}
+
+        client = TPLinkRouterTest('', '')
+
+        with self.assertRaises(ValueError):
+            client.reboot_mesh_node('not-a-mac')
+        self.assertEqual(calls, [])
+
+    def test_reboot_mesh_node_propagates_router_error(self) -> None:
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                raise ClientException('TplinkRouter - Response with error')
+
+        client = TPLinkRouterTest('', '')
+
+        with self.assertRaises(ClientException):
+            client.reboot_mesh_node('5C-E9-31-27-C4-46')
+
     def test_mesh_node_is_main_router_accepts_both_role_vocabularies(self) -> None:
         """One predicate serves every family: EasyMesh says main_router, Deco says master."""
         self.assertTrue(MeshNode(role='main_router').is_main_router)
