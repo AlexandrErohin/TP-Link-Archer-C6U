@@ -100,6 +100,9 @@ class TplinkRE330RouterTest(TplinkRE330Router):
                 return ResponseMock('00000')
         elif code == 7 and asyn == 0:
             return ResponseMock('00000')
+        if code == 0 and asyn == 0 and use_token is True:
+            # Plain-instruction channel (EasyMesh instructions, get_repeater_status)
+            return ResponseMock(self.response if self.response else '00000')
 
         raise ClientException()
 
@@ -361,6 +364,130 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.clients_total, 3)
         self.assertEqual(status.devices[0].hostname, 'LGwebOSTV')
         self.assertEqual(status.devices[0].ipaddr, '192.168.2.100')
+
+    def _repeater_client(self, responses: dict) -> object:
+        class Client(TplinkRE330RouterTest):
+            # get_repeater_status() sends each instruction on the code=0 channel;
+            # route them by instruction text like the real firmware does.
+            responses_dict = responses
+
+            def _post_data(self, text: str, code: int = 2, asyn: int = 1) -> str:
+                return self.responses_dict.get(text, '')
+
+        client = Client('', '')
+        client.authorize()
+        return client
+
+    def test_get_repeater_status(self) -> None:
+        # Live capture, RE300 2.0 fw 1.0.50 Build 250916 / RE315 1.0 fw 1.0.50:
+        # connected, wireless backhaul.
+        client = self._repeater_client({
+            'wlan emesh get meshEnable': '00000\r\nenable 1',
+            'wlan emesh get status': '00000\r\nstatus 1\r\ntype 1',
+            'wlan getRootApRssi 2g': '00000\r\n56',
+            'wlan getRootApRssi 5g': '00000\r\n48',
+            'main lan -gwlinkstatus': '00000\r\n1',
+            'wlan getWirelessMac 2g': '00000\r\n02-00-00-00-20-51',
+            'wlan getWirelessMac 5g': '00000\r\n02-00-00-00-20-52',
+            'wlan channel 2g': '00000\r\n3',
+            'wlan channel 5g': '00000\r\n153',
+            'wlan emesh get frontNodeInfo': '00000\r\nip 0.0.0.0\r\nmac 00-00-00-00-00-00',
+            '32|1,0,0': ('00000\r\nid 32|1,0,0\r\nuChannel 3\r\nbBridgeEnabled 1\r\n'
+                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-00-11\r\n'
+                         'uSecurityType 4\r\nuNodeId 1001\r\nbSupportEasymesh 1'),
+            '32|2,0,0': ('00000\r\nid 32|2,0,0\r\nuChannel 153\r\nbBridgeEnabled 1\r\n'
+                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-00-12\r\n'
+                         'uSecurityType 4\r\nuNodeId 1001\r\nbSupportEasymesh 1'),
+        })
+
+        status = client.get_repeater_status()
+
+        self.assertTrue(status.mesh_enable)
+        self.assertEqual(status.mesh_sync_status, '1')
+        self.assertEqual(status.backhaul_type, 'wireless')
+        self.assertEqual(status.rssi_2g, -56)
+        self.assertEqual(status.rssi_5g, -48)
+        self.assertEqual(status.internet_status, 'connected')
+        # Uplink identity, as reported by the firmware (web UI: router icon).
+        self.assertEqual(status.ssid_2g, 'example-home')
+        self.assertEqual(status.ssid_5g, 'example-home')
+        self.assertEqual(status.bssid_2g, '03-00-00-00-00-11')
+        self.assertEqual(status.bssid_5g, '03-00-00-00-00-12')
+        self.assertEqual(status.bssid_5g_macaddress, EUI48('03-00-00-00-00-12'))
+        self.assertEqual(status.upstream_node_id, 1001)
+        # Own radio identity.
+        self.assertEqual(status.radio_mac_2g, '02-00-00-00-20-51')
+        self.assertEqual(status.radio_mac_5g, '02-00-00-00-20-52')
+        self.assertEqual(status.channel_2g, 3)
+        self.assertEqual(status.channel_5g, 153)
+        # Wireless backhaul: no front (wired upstream) node.
+        self.assertIsNone(status.front_node_ip)
+        self.assertIsNone(status.front_node_mac)
+        # Fields this firmware family does not report stay None.
+        self.assertIsNone(status.connection_2g)
+        self.assertIsNone(status.connection_5g)
+        self.assertIsNone(status.rx_rate_2g)
+        self.assertIsNone(status.tx_rate_5g)
+
+    def test_get_repeater_status_wired_backhaul(self) -> None:
+        client = self._repeater_client({
+            'wlan emesh get meshEnable': '00000\r\nenable 1',
+            'wlan emesh get status': '00000\r\nstatus 1\r\ntype 2',
+            'wlan getRootApRssi 2g': '00000\r\n0',
+            'wlan getRootApRssi 5g': '00000\r\n0',
+            'main lan -gwlinkstatus': '00000\r\n1',
+            'wlan getWirelessMac 2g': '00000\r\n02-00-00-00-20-51',
+            'wlan getWirelessMac 5g': '00000\r\n02-00-00-00-20-52',
+            'wlan channel 2g': '00000\r\n3',
+            'wlan channel 5g': '00000\r\n153',
+            'wlan emesh get frontNodeInfo': '00000\r\nip 192.168.0.1\r\nmac 02-00-00-00-00-01',
+        })
+
+        status = client.get_repeater_status()
+
+        self.assertEqual(status.backhaul_type, 'wired')
+        self.assertEqual(status.mesh_sync_status, '1')
+        # Wired backhaul: the front (upstream) node is reported.
+        self.assertEqual(status.front_node_ip, '192.168.0.1')
+        self.assertEqual(status.front_node_mac, '02-00-00-00-00-01')
+        # Wireless-only readings are empty.
+        self.assertEqual(status.rssi_2g, 0)
+        self.assertEqual(status.internet_status, 'connected')
+
+    def test_get_repeater_status_older_firmware(self) -> None:
+        # RE315 1.0 fw 1.0.10 Build 220531: 'wlan emesh' instructions answer
+        # a bare error code, only the RSSI / gateway / radio instructions exist.
+        client = self._repeater_client({
+            'wlan getRootApRssi 2g': '00000\r\n62',
+            'wlan getRootApRssi 5g': '00000\r\n52',
+            'main lan -gwlinkstatus': '00000\r\n1',
+            'wlan getWirelessMac 2g': '00000\r\n02-00-00-00-20-61',
+            'wlan getWirelessMac 5g': '00000\r\n02-00-00-00-20-62',
+            'wlan channel 2g': '00000\r\n3',
+            'wlan channel 5g': '00000\r\n153',
+            '32|1,0,0': ('00000\r\nid 32|1,0,0\r\nuChannel 0\r\nbBridgeEnabled 1\r\n'
+                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-10-21\r\n'
+                         'uSecurityType 4\r\nuNodeId 1002'),
+            '32|2,0,0': ('00000\r\nid 32|2,0,0\r\nuChannel 0\r\nbBridgeEnabled 1\r\n'
+                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-10-22\r\n'
+                         'uSecurityType 4\r\nuNodeId 1002'),
+        })
+
+        status = client.get_repeater_status()
+
+        self.assertIsNone(status.mesh_enable)
+        self.assertIsNone(status.mesh_sync_status)
+        self.assertIsNone(status.backhaul_type)
+        self.assertEqual(status.rssi_2g, -62)
+        self.assertEqual(status.rssi_5g, -52)
+        self.assertEqual(status.internet_status, 'connected')
+        # Radio identity still works on older firmware.
+        self.assertEqual(status.radio_mac_2g, '02-00-00-00-20-61')
+        self.assertEqual(status.channel_5g, 153)
+        # Uplink identity is reported by this firmware too (block 32).
+        self.assertEqual(status.upstream_node_id, 1002)
+        self.assertEqual(status.bssid_2g, '03-00-00-00-10-21')
+        self.assertIsNone(status.front_node_ip)
 
 
 if __name__ == '__main__':

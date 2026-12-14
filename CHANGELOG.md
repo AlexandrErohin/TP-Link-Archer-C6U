@@ -1,5 +1,11 @@
 # Changelog
 
+## [5.47.0] - 2026-12-14
+
+### Added
+
+- **RE300 / RE315 (TplinkRE330Router):** `get_repeater_status()` reading the extender's own EasyMesh instruction channel: `wlan emesh get meshEnable` (mesh enable), `wlan emesh get status` (sync state and backhaul medium, mapped to the new `RepeaterStatus.backhaul_type`), `wlan getRootApRssi 2g/5g` (upstream AP signal per band, normalized to dBm), `main lan -gwlinkstatus` (internet reachability), `wlan getWirelessMac 2g/5g` and `wlan channel 2g/5g` (own radio identity per band, for matching on-wire fingerprints against the unit) and `wlan emesh get frontNodeInfo` (upstream node IP/MAC when the backhaul is wired; wireless answers stay empty). The uplink identity is read from data block `32|N,0,0` (web UI: Network Map -> the connected-router icon): `RepeaterStatus.ssid_2g/5g`, `bssid_2g/5g` and the new `upstream_node_id` - the parent node's mesh id as the firmware reports it, authoritative without scan/RSSI inference. Backhaul PSKs in the same block are deliberately not surfaced. Older firmware (RE315 1.0.10 Build 220531) answers the `wlan emesh` instructions with an error code; those fields stay `None` instead of failing (block 32 and the RSSI/radio instructions still work there).
+
 ## [5.46.0] - 2026-12-14
 
 ### Added
