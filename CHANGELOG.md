@@ -5,6 +5,7 @@
 ### Added
 
 - **MR / VR:** `get_mesh_nodes()` / `get_mesh_clients()` via cgi OneMesh OIDs (`GET ONEMESH` probe, then `SET ONEMESH_RT` + `GL ONEMESH_TOPO`). Unsupported or empty probe answers latch `_onemesh` off before any `SET`. Classic act clients only; EX / JSON-act heirs keep `NotImplementedError`. Topology rows are normalized with `_to_list` and act newline unescaping. Head node role is `main_router` (same as C6U OneMesh). ([#297](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/297)).
+- **EX:** `get_status()` fills `internet_status` (lowercased `connStatusV4`), `conn_type`, `wan_ipv6_enabled`, and `wan_ipv6_addr` from `DEV2_ADT_WAN`. `get_ipv6_status()` is implemented on the EX JSON act path (no longer inherits the MR `WAN_IP_CONN` list crash). IPv6 / `connType` use a separate probe latched by `_ipv6_support` so a missing IPv6 attr does not disable multi-WAN `serviceType` selection. Verified against EX520v field names ([#298](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/298), [#295](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/295)).
 
 ## [5.45.0] - 2026-12-04
 

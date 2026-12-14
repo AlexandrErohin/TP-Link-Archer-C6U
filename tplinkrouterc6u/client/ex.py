@@ -16,7 +16,10 @@ from tplinkrouterc6u.common.dataclass import (
     LTEStatus,
     SMS,
     ServingCell,
-    VPNStatus)
+    VPNStatus,
+    MeshNode,
+    MeshApClients,
+)
 from tplinkrouterc6u.common.exception import ClientException, ClientError
 from tplinkrouterc6u.common.encryption import EncryptionWrapperMRGCMOAEP
 from tplinkrouterc6u.client.mr import TPLinkMRClientBase, TPLinkMRClientBaseGCM
@@ -81,8 +84,18 @@ class TPLinkEXClient(TPLinkMRClientBase):
             self.attrs = attrs
 
     # Optional multi-WAN / uptime fields; probed separately so firmwares that reject unknown attrs stay safe
-    _WAN_DETAIL_ATTRS = ['serviceType', 'connStatusV4', 'X_TP_Uptime',
-        'connType', 'connStatusV6', 'connIPv6Enabled', 'connIPv6Address'
+    _WAN_DETAIL_ATTRS = ['serviceType', 'connStatusV4', 'X_TP_Uptime']
+    # IPv6 / connType live on a separate DEV2_ADT_WAN probe so a missing IPv6 attr
+    # does not latch off multi-WAN selection (serviceType / connStatusV4 / uptime).
+    _IPV6_WAN_DETAIL_ATTRS = [
+        'connType',
+        'connStatusV6',
+        'connIPv6Enabled',
+        'connIPv6Address',
+        'connIPv6Gateway',
+        'connIPv6AddressType',
+        'connIPv6DnsServer',
+        'connIPv6PrefixLength',
     ]
 
     def __init__(self, host: str, password: str, username: str = 'user', logger: Logger = None,
@@ -92,6 +105,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
         self._url_rsa_key = 'cgi/getGDPRParm'
         # Like MR _ipv6_support: ask for serviceType / connStatusV4 / X_TP_Uptime once; latch off on failure
         self._wan_detail_support = True
+        # Inherited _ipv6_support from TPLinkMRClientBase: EX uses it for the IPv6 WAN probe
         # TIM XGB834v (and similar): DEV2 objects only answer after the matching web UI
         # page was GETed. Retry via that page when an act returns no data; latch off only
         # when the page request succeeded and data is still missing (firmware lacks the
@@ -125,6 +139,15 @@ class TPLinkEXClient(TPLinkMRClientBase):
 
         if response == '':
             self._token = None
+
+    def get_mesh_nodes(self) -> list[MeshNode]:
+        # MR/VR OneMesh uses classic numeric act OIDs; EX JSON acts are incompatible.
+        raise NotImplementedError(
+            '{} does not support get_mesh_nodes'.format(type(self).__name__))
+
+    def get_mesh_clients(self) -> list[MeshApClients]:
+        raise NotImplementedError(
+            '{} does not support get_mesh_clients'.format(type(self).__name__))
 
     def get_firmware(self) -> Firmware:
         acts = [
@@ -180,6 +203,43 @@ class TPLinkEXClient(TPLinkMRClientBase):
         except Exception:
             self._wan_detail_support = False
         return None
+
+    def _probe_wan_ipv6_detail(self, attrs: list[str] | None = None):
+        """Probe IPv6 / connType WAN attrs without sharing ``_wan_detail_support``.
+
+        Includes ``serviceType`` / ``connStatusV4`` so ``_select_wan`` still prefers
+        the Internet row. Failure latches inherited ``_ipv6_support`` only.
+        """
+        if not self._ipv6_support:
+            return None
+        try:
+            request_attrs = [
+                'enable',
+                'MACAddr',
+                'serviceType',
+                'connStatusV4',
+            ]
+            for attr in list(attrs or []) + self._IPV6_WAN_DETAIL_ATTRS:
+                if attr not in request_attrs:
+                    request_attrs.append(attr)
+            _, values = self.req_act([
+                self.ActItem(self.ActItem.GL, 'DEV2_ADT_WAN', attrs=request_attrs),
+            ])
+            if values and values[0] is not None:
+                return values[0]
+            self._ipv6_support = False
+        except Exception:
+            self._ipv6_support = False
+        return None
+
+    @staticmethod
+    def _optional_bool_int(value) -> bool | None:
+        if value is None or (isinstance(value, str) and not str(value).strip()):
+            return None
+        try:
+            return bool(int(value))
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _act_data_missing(value) -> bool:
@@ -351,13 +411,21 @@ class TPLinkEXClient(TPLinkMRClientBase):
             status._wan_macaddr = get_mac(item['MACAddr']) if item.get('MACAddr') else None
             status._wan_ipv4_addr = get_ip(item['connIPv4Address']) if item.get('connIPv4Address') else None
             status._wan_ipv4_gateway = get_ip(item['connIPv4Gateway']) if item.get('connIPv4Address') else None
-            status._wan_ipv6_addr = get_ipv6(item['connIPv6Address']) if item.get('connIPv6Address') else None
-            status.wan_ipv6_enabled = bool(int(item.get('connIPv6Enabled', '0')))
-            status.conn_type = item.get('connType', '')
             conn_status = item.get('connStatusV4')
             status.internet_status = conn_status.lower() if conn_status else None
             uptime = item.get('X_TP_Uptime', '')
             status.wan_ipv4_uptime = int(uptime) if str(uptime or '').isdigit() else None
+
+        ipv6_wan = self._probe_wan_ipv6_detail()
+        if ipv6_wan is not None:
+            for item in self._select_wan(ipv6_wan):
+                if item.get('connIPv6Address'):
+                    status._wan_ipv6_addr = get_ipv6(item['connIPv6Address'])
+                enabled = self._optional_bool_int(item.get('connIPv6Enabled'))
+                if enabled is not None:
+                    status.wan_ipv6_enabled = enabled
+                if 'connType' in item:
+                    status.conn_type = item.get('connType') or ''
 
         if len(values) > 2 and values[2]:
             networks = values[2] if values[2].__class__ == list else [values[2]]
@@ -582,15 +650,13 @@ class TPLinkEXClient(TPLinkMRClientBase):
         return ipv4_status
 
     def get_ipv6_status(self) -> IPv6Status:
-        # These extend the attribute list from _WAN_DETAIL_ATTRS
-        wan_attrs = ['enable', 'MACAddr', 'connIPv6Gateway', 'name', 'connIPv6AddressType',
-                     'connIPv6DnsServer', 'connIPv6PrefixLength']
-
-        wan_detail = self._probe_wan_detail(wan_attrs)
+        wan_detail = self._probe_wan_ipv6_detail()
 
         ipv6_status = IPv6Status()
         for item in self._select_wan(wan_detail):
-            ipv6_status.wan_ipv6_enabled = bool(int(item.get('connIPv6Enabled', '0')))
+            enabled = self._optional_bool_int(item.get('connIPv6Enabled'))
+            if enabled is not None:
+                ipv6_status.wan_ipv6_enabled = enabled
             ipv6_status._wan_ipv6_conn_status = item.get('connStatusV6', '')
             ipv6_status._wan_ipv6_addr_type = item.get('connIPv6AddressType', '')
             ipv6_status._wan_ipv6_conntype = get_value(item, ['connType'], '')
@@ -599,6 +665,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
             dns = get_value(item, ['connIPv6DnsServer'], '').split(',')
             ipv6_status._wan_ipv6_pridns = get_ipv6(dns[0] if len(dns) > 0 else '::')
             ipv6_status._wan_ipv6_snddns = get_ipv6(dns[1] if len(dns) > 1 else '::')
+            # DEV2_ADT_WAN exposes prefix length only; no site-prefix address on EX520v.
             ipv6_status._ipv6_site_prefix_length = item.get('connIPv6PrefixLength', '')
 
         return ipv6_status

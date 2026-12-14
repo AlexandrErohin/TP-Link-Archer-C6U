@@ -957,8 +957,11 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(status.wan_ipv4_addr, '203.0.113.155')
         self.assertEqual(status.wan_ipv4_gateway, '192.168.100.1')
         self.assertEqual(status.wan_ipv4_uptime, 2228311)
+        self.assertEqual(status.internet_status, 'connected')
         self.assertTrue(client._wan_detail_support)
-        self.assertEqual(sum(1 for path in client.paths if 'DEV2_ADT_WAN' in path), 2)
+        self.assertTrue(client._ipv6_support)
+        # batch WAN + detail probe + IPv6 probe
+        self.assertEqual(sum(1 for path in client.paths if 'DEV2_ADT_WAN' in path), 3)
 
     def test_get_ipv4_status_multi_wan(self) -> None:
         DEV2_ADT_LAN = ('{"data":[{"MACAddress":"bf:75:44:4c:dc:9e","IPAddress":"192.168.1.1",'
@@ -992,6 +995,7 @@ class TestTPLinkEXClient(TestCase):
         # No serviceType: keep legacy last-enabled behaviour (IPTV)
         client = self._ex_status_client(self.MULTI_WAN_NO_DETAIL)
         client._wan_detail_support = False
+        client._ipv6_support = False
         status = client.get_status()
         self.assertEqual(status.wan_ipv4_addr, '10.10.10.2')
         self.assertIsNone(status.wan_ipv4_uptime)
@@ -1002,16 +1006,128 @@ class TestTPLinkEXClient(TestCase):
         status = client.get_status()
         self.assertEqual(status.wan_ipv4_addr, '203.0.113.155')
         self.assertEqual(status.wan_ipv4_uptime, 0)
+        self.assertEqual(status.internet_status, 'disconnected')
 
     def test_get_status_wan_detail_probe_latches_off(self) -> None:
         client = self._ex_status_client(self.MULTI_WAN_NO_DETAIL, fail_detail=True)
         status = client.get_status()
         self.assertFalse(client._wan_detail_support)
+        # IPv6 probe also asks serviceType in this fixture path and fails the same way
+        self.assertFalse(client._ipv6_support)
         # Fallback to basic batch (no serviceType) → last enabled = IPTV
         self.assertEqual(status.wan_ipv4_addr, '10.10.10.2')
         client.paths = []
         client.get_status()
         self.assertEqual(sum(1 for path in client.paths if 'DEV2_ADT_WAN' in path), 1)
+
+    # EX520v (#295): Internet PPPoE with IPv6 alongside USB / VOIP rows
+    EX520_WAN = (
+        '{"data":['
+        '{"enable":"1","MACAddr":"","connIPv4Address":"0.0.0.0","connIPv4Gateway":"0.0.0.0",'
+        '"name":"usb_ppp3g","serviceType":"Unknown","connStatusV4":"Disconnected",'
+        '"connStatusV6":"Disconnected","connType":"PPP3G","connIPv6Enabled":"0",'
+        '"connIPv6Address":"::","X_TP_Uptime":"0","stack":"1,0,0,0,0,0"},'
+        '{"enable":"1","MACAddr":"02-00-00-00-00-05","connIPv4Address":"203.0.113.50",'
+        '"connIPv4Gateway":"203.0.113.1","name":"pppoe_20_0","serviceType":"Internet",'
+        '"connStatusV4":"Connected","connStatusV6":"Connected","connType":"PPPoE",'
+        '"connIPv6Enabled":"1","connIPv6Address":"2001:db8::50","connIPv6Gateway":"fe80::1",'
+        '"connIPv6AddressType":"Auto","connIPv6DnsServer":"2001:db8::1,2001:db8::2",'
+        '"connIPv6PrefixLength":"64","X_TP_Uptime":"100","stack":"3,0,0,0,0,0"},'
+        '{"enable":"1","MACAddr":"02-00-00-00-00-06","connIPv4Address":"10.10.10.2",'
+        '"connIPv4Gateway":"10.10.10.1","name":"ipoe_voip","serviceType":"VOIP,TR069",'
+        '"connStatusV4":"Connected","connStatusV6":"Disconnected","connType":"DHCP",'
+        '"connIPv6Enabled":"0","connIPv6Address":"::","X_TP_Uptime":"99","stack":"4,0,0,0,0,0"}'
+        '],"operation":"gl","oid":"DEV2_ADT_WAN","success":true}'
+    )
+
+    def test_get_status_ex520_ipv6_and_internet_status(self) -> None:
+        client = self._ex_status_client(self.EX520_WAN)
+        status = client.get_status()
+
+        self.assertEqual(status.wan_ipv4_addr, '203.0.113.50')
+        self.assertEqual(status.wan_ipv4_gateway, '203.0.113.1')
+        self.assertEqual(status.wan_ipv4_uptime, 100)
+        self.assertEqual(status.internet_status, 'connected')
+        self.assertEqual(status.conn_type, 'PPPoE')
+        self.assertTrue(status.wan_ipv6_enabled)
+        self.assertEqual(status.wan_ipv6_addr, '2001:db8::50')
+        self.assertTrue(client._wan_detail_support)
+        self.assertTrue(client._ipv6_support)
+
+    def test_get_ipv6_status_ex520(self) -> None:
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_ADT_WAN' in data_str:
+                    return 200, TestTPLinkEXClient.EX520_WAN
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        result = client.get_ipv6_status()
+
+        self.assertTrue(result.wan_ipv6_enabled)
+        self.assertEqual(result.wan_ipv6_conn_status, 'Connected')
+        self.assertEqual(result.wan_ipv6_conntype, 'PPPoE')
+        self.assertEqual(result.wan_ipv6_addr_type, 'Auto')
+        self.assertEqual(result.wan_ipv6_addr, '2001:db8::50')
+        self.assertEqual(result.wan_ipv6_gateway, 'fe80::1')
+        self.assertEqual(str(result.wan_ipv6_pridns), '2001:db8::1')
+        self.assertEqual(str(result.wan_ipv6_snddns), '2001:db8::2')
+        self.assertEqual(result.ipv6_site_prefix_length, '64')
+        self.assertIsNone(result.ipv6_site_prefix)
+        self.assertTrue(client._ipv6_support)
+        self.assertTrue(client._wan_detail_support)
+
+    def test_get_status_ipv6_probe_failure_keeps_wan_detail(self) -> None:
+        """Rejecting IPv6 attrs must not latch off multi-WAN detail selection."""
+        client = self._ex_status_client(self.MULTI_WAN)
+
+        def request(url, method='POST', data_str=None, encrypt=False):
+            client.paths.append(data_str or '')
+            if 'DEV2_ADT_LAN' in data_str:
+                return 200, ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.1.1",'
+                             '"stack":"1,0,0,0,0,0"}],"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+            if 'DEV2_ADT_WAN' in data_str:
+                if 'connIPv6Address' in data_str or 'connIPv6Enabled' in data_str:
+                    raise ClientException('unsupported ipv6 attr')
+                return 200, self.MULTI_WAN
+            if 'DEV2_ADT_WIFI_COMMON' in data_str:
+                return 200, ('{"data":[{"primaryEnable":"1","guestEnable":"0","stack":"1,0,0,0,0,0"}],'
+                             '"operation":"gl","oid":"DEV2_ADT_WIFI_COMMON","success":true}')
+            if 'DEV2_HOST_ENTRY' in data_str:
+                return 200, '{"data":[],"operation":"gl","oid":"DEV2_HOST_ENTRY","success":true}'
+            if 'DEV2_MEM_STATUS' in data_str:
+                return 200, ('{"data":{"total":"192780","free":"78400","stack":"0,0,0,0,0,0"},'
+                             '"operation":"go","oid":"DEV2_MEM_STATUS","success":true}')
+            if 'DEV2_PROC_STATUS' in data_str:
+                return 200, ('{"data":{"CPUUsage":"47","stack":"0,0,0,0,0,0"},"operation":"go",'
+                             '"oid":"DEV2_PROC_STATUS","success":true}')
+            raise ClientException()
+
+        client._request = request  # type: ignore[method-assign]
+        status = client.get_status()
+
+        self.assertTrue(client._wan_detail_support)
+        self.assertFalse(client._ipv6_support)
+        self.assertEqual(status.wan_ipv4_addr, '203.0.113.155')
+        self.assertEqual(status.wan_ipv4_uptime, 2228311)
+        self.assertEqual(status.internet_status, 'connected')
+        self.assertIsNone(status.wan_ipv6_enabled)
+        self.assertIsNone(status.wan_ipv6_addr)
+        self.assertIsNone(status.conn_type)
+
+        client.paths = []
+        client.get_status()
+        # Second poll: batch + detail only (IPv6 latched off)
+        self.assertEqual(sum(1 for path in client.paths if 'DEV2_ADT_WAN' in path), 2)
+
+    def test_mesh_methods_remain_unimplemented(self) -> None:
+        client = TPLinkEXClient('', '')
+        with self.assertRaises(NotImplementedError):
+            client.get_mesh_nodes()
+        with self.assertRaises(NotImplementedError):
+            client.get_mesh_clients()
 
     def test_set_wifi(self) -> None:
         response = '{"success":true, "errorcode":0}'
