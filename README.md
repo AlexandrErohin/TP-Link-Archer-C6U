@@ -262,6 +262,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_blocked_threats |   | How many threats HomeCare blocked, by kind, and the newest one's time, kind and category; never the client, owner, site or attacker (Archer C5400X) | [BlockedThreats](#blocked_threats) |
 | get_ip_mac_binding |   | Whether IP & MAC Binding is on and how many ARP entries and bindings there are (Archer C5400X) | [IpMacBinding](#ip_mac_binding) |
 | reboot |   | reboot router |
+| reboot_mesh_node | mac: str | Reboots one EasyMesh node (satellite) through the main router, like the web UI's mesh page (C6U/SG/AX72/V1_11). Only for nodes with `support_reboot`; use `reboot()` for the main router. Other clients raise `NotImplementedError` |   |
 | pppoe_connect |   | Connect PPPoE WAN (XDR/R series only; WAN must be configured for PPPoE) |   |
 | pppoe_disconnect |   | Disconnect PPPoE WAN (XDR/R series only; WAN must be configured for PPPoE) |   |
 | set_ewan_connect | enable: bool | Ethernet WAN up/renew (`True`) or down/release (`False`): MR/VR and C6U/LuCI (DHCP WAN only) use DHCP RENEW/RELEASE; C80 uses `wan -linkUp` / `wan -linkDown` |   |
@@ -397,7 +398,7 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | mesh_type | mesh flavour, like - easymesh | str, None |
 | client_num | amount of clients connected to this node | int, None |
 | signal_level | EasyMesh uplink quality as a firmware-dependent bar level (not dBm) | int, None |
-| support_reboot | Can this node be rebooted from the main router (EasyMesh) | bool, None |
+| support_reboot | Can this node be rebooted from the main router (EasyMesh), see `reboot_mesh_node` | bool, None |
 | hardware_version | Deco hardware version | str, None |
 | firmware_version | Deco firmware version string | str, None |
 | internet_status | Deco internet reachability, like - online | str, None |

@@ -429,6 +429,30 @@ class TestTplinkRouterSGUnit(TestCase):
         return captured
 
     @patch('tplinkrouterc6u.client.sg.post')
+    def test_reboot_mesh_node_request(self, mock_post: Mock) -> None:
+        """Same request as the web UI: form in the path, operation and MAC in the
+        encrypted body, sent as a form string (not the write-style dict body)."""
+        client = self._logged_in_client()
+        response = Mock()
+        response.json.return_value = {'data': 'encrypted_blob'}
+        mock_post.return_value = response
+        captured = {}
+
+        def fake_encrypt(payload):
+            captured['data'] = payload
+            return 'encrypted_data_b64'
+
+        with patch.object(client, '_aes_encrypt', side_effect=fake_encrypt), \
+             patch.object(client, '_build_request_signature', return_value='mock_sign'), \
+             patch.object(client, '_aes_decrypt', return_value=json.dumps({'success': True, 'data': {}})):
+            client.reboot_mesh_node('5c:e9:31:27:c4:46')
+
+        url = mock_post.call_args[0][0]
+        self.assertTrue(url.endswith('/admin/easymesh_network?form=available_mesh_device_manage'))
+        self.assertEqual(captured['data'], 'operation=reboot&mac=5C-E9-31-27-C4-46')
+        self.assertEqual(mock_post.call_args[1]['data'], 'sign=mock_sign&data=encrypted_data_b64')
+
+    @patch('tplinkrouterc6u.client.sg.post')
     def test_request_read_keeps_params_absent_from_path(self, mock_post: Mock) -> None:
         client = self._logged_in_client()
         sent = self._make_request(mock_post, client,
