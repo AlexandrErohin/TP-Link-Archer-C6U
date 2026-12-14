@@ -8,6 +8,10 @@
 - **EX:** `get_status()` fills `internet_status` (lowercased `connStatusV4`), `conn_type`, `wan_ipv6_enabled`, and `wan_ipv6_addr` from `DEV2_ADT_WAN`. `get_ipv6_status()` is implemented on the EX JSON act path (no longer inherits the MR `WAN_IP_CONN` list crash). IPv6 / `connType` use a separate probe latched by `_ipv6_support` so a missing IPv6 attr does not disable multi-WAN `serviceType` selection. Verified against EX520v field names ([#298](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/298), [#295](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/295)).
 - **C6U / SG / AX72 / V1_11:** `reboot_mesh_node(mac)` reboots one EasyMesh satellite via `admin/easymesh_network?form=available_mesh_device_manage` (same wire as the web UI). Lives on `TplinkBaseRouter` only (`AttributeError` elsewhere); C5400X/C1200 raise `NotImplementedError`. Verified on Archer BE600 + BE550 ([#299](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/299), [HA #51](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/51)).
 
+### Fixed
+
+- **V1_11:** `authorize()` fetches the RSA public key on every login. These firmwares (Archer AXE75, AX55) generate a new key pair on boot, so a cached key made every later poll fail and counted toward the web UI lockout. Login errors now report a top-level `errorcode` plus `failureCount` / `attemptsAllowed` / `remainTime` when the firmware sends them ([#296](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/296)).
+
 ## [5.45.0] - 2026-12-04
 
 ### Added

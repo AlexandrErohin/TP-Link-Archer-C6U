@@ -1863,8 +1863,11 @@ class TplinkRouterV1_11(TplinkRouterJson):
 
     def authorize(self) -> None:
         """Authorize using simplified RSA-only authentication (no AES encryption)."""
-        if self._pwdNN == '':
-            self._request_pwd()
+        # These firmwares generate a new RSA key pair on every boot. A key cached
+        # from the previous session makes every login fail after a reboot, and each
+        # failed login counts toward the web UI lockout. login?form=keys is
+        # unauthenticated, so refresh it on every authorize (same as SG / C5400X).
+        self._request_pwd()
 
         # RSA encrypt password using existing utility
         encrypted_pwd = EncryptionWrapper.rsa_encrypt(self.password, self._pwdNN, self._pwdEE)
@@ -1881,13 +1884,21 @@ class TplinkRouterV1_11(TplinkRouterJson):
 
         try:
             data = response.json()
-            if not data.get('success'):
-                error_info = data.get(self._data_block, {})
+            if isinstance(data, dict) and not data.get('success'):
+                error_info = data.get(self._data_block) or {}
+                if not isinstance(error_info, dict):
+                    error_info = {}
+                # Some firmwares put errorcode at the top level and the lockout
+                # counters in data (same shape as TplinkRouterSG / #262).
+                errorcode = (data.get('errorcode')
+                             or error_info.get('errorcode')
+                             or 'unknown error')
+                parts = ['{}={}'.format(key, error_info[key])
+                         for key in ('failureCount', 'attemptsAllowed', 'remainTime')
+                         if key in error_info]
+                detail = ' ({})'.format(', '.join(parts)) if parts else ''
                 raise ClientException(
-                    'TplinkRouterV1_11 - {} - Login failed: {}'.format(
-                        self.__class__.__name__,
-                        error_info.get('errorcode', 'unknown error')
-                    )
+                    '{} - Login failed: {}{}'.format(self.__class__.__name__, errorcode, detail)
                 )
 
             self._stok = data[self._data_block]['stok']
