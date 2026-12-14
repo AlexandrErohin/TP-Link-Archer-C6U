@@ -1057,7 +1057,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - NX510v v1.0
 - NX600 v2.0
 - PGW2440 v1.0 (firmware 1.0.4; Wi-Fi clients / firmware / LAN IP and MAC / reboot via `TplinkPGW2440Router`, plaintext local password)
-- RE200 (local password; reported working)
+- RE200 v3.0(local password; reported working)
 - RE235BE v1.0 (firmware 1.0.16, access point mode, via `TplinkRE235BERouter`)
 - RE305 4.0
 - RE315 1.0
