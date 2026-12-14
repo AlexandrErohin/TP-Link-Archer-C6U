@@ -1,5 +1,11 @@
 # Changelog
 
+## [5.47.0] - 2026-12-14
+
+### Added
+
+- **C80 / C24 / MR515:** `get_mesh_nodes()` / `get_mesh_clients()` for EasyMesh. The firmware exposes the agent list on its plain-instruction channel (`?code=0&asyn=0`) as `mesh get_dev_list_all`, answered with a JSON payload behind the usual `00000` status header. The router itself is prepended as the `main_router` entry (LAN MAC/IP from the regular data blocks); agents fill `connect_type` (`wired`/`wireless` from `bridge_type`), `signal_level` (bar level), `client_num`, `web_access` (is the agent's own web UI reachable) and percent-decoded names. No `parent_macaddr` in this payload. `get_mesh_clients()` needs no per-AP round trip - the device list carries every agent's clients inline in `mesh_nclient_list`, and `MeshApClients.link_speed_24g/5g` hold the uplink PHY rate in Mbps (the firmware answers Kbps). Returns `[]` when the router runs no mesh (the firmware answers a bare error code).
+
 ## [5.46.0] - 2026-12-14
 
 ### Added

@@ -170,6 +170,7 @@ class MeshNode:
     client_num: int | None = None
     signal_level: int | None = None
     support_reboot: bool | None = None
+    web_access: bool | None = None
     hardware_version: str | None = None
     firmware_version: str | None = None
     internet_status: str | None = None
