@@ -4,7 +4,7 @@ from datetime import timedelta, datetime
 from typing import List
 from logging import Logger
 from tplinkrouterc6u.common.package_enum import Connection, VPN
-from tplinkrouterc6u.common.helper import get_ip, get_mac, get_value
+from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac, get_value
 from tplinkrouterc6u.common.dataclass import (
     Firmware,
     Status,
@@ -12,6 +12,7 @@ from tplinkrouterc6u.common.dataclass import (
     IPv4Reservation,
     IPv4DHCPLease,
     IPv4Status,
+    IPv6Status,
     LTEStatus,
     SMS,
     ServingCell,
@@ -80,7 +81,9 @@ class TPLinkEXClient(TPLinkMRClientBase):
             self.attrs = attrs
 
     # Optional multi-WAN / uptime fields; probed separately so firmwares that reject unknown attrs stay safe
-    _WAN_DETAIL_ATTRS = ['serviceType', 'connStatusV4', 'X_TP_Uptime']
+    _WAN_DETAIL_ATTRS = ['serviceType', 'connStatusV4', 'X_TP_Uptime',
+        'connType', 'connStatusV6', 'connIPv6Enabled', 'connIPv6Address'
+    ]
 
     def __init__(self, host: str, password: str, username: str = 'user', logger: Logger = None,
                  verify_ssl: bool = True, timeout: int = 30) -> None:
@@ -348,6 +351,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
             status._wan_macaddr = get_mac(item['MACAddr']) if item.get('MACAddr') else None
             status._wan_ipv4_addr = get_ip(item['connIPv4Address']) if item.get('connIPv4Address') else None
             status._wan_ipv4_gateway = get_ip(item['connIPv4Gateway']) if item.get('connIPv4Address') else None
+            status._wan_ipv6_addr = get_ipv6(item['connIPv6Address']) if item.get('connIPv6Address') else None
+            status.wan_ipv6_enabled = bool(int(item.get('connIPv6Enabled', '0')))
+            status.conn_type = item.get('connType', '')
+            conn_status = item.get('connStatusV4')
+            status.internet_status = conn_status.lower() if conn_status else None
             uptime = item.get('X_TP_Uptime', '')
             status.wan_ipv4_uptime = int(uptime) if str(uptime or '').isdigit() else None
 
@@ -572,6 +580,28 @@ class TPLinkEXClient(TPLinkMRClientBase):
             ipv4_status._wan_ipv4_snddns = get_ip(dns[1] if len(dns) > 1 else '0.0.0.0')
 
         return ipv4_status
+
+    def get_ipv6_status(self) -> IPv6Status:
+        # These extend the attribute list from _WAN_DETAIL_ATTRS
+        wan_attrs = ['enable', 'MACAddr', 'connIPv6Gateway', 'name', 'connIPv6AddressType',
+                     'connIPv6DnsServer', 'connIPv6PrefixLength']
+
+        wan_detail = self._probe_wan_detail(wan_attrs)
+
+        ipv6_status = IPv6Status()
+        for item in self._select_wan(wan_detail):
+            ipv6_status.wan_ipv6_enabled = bool(int(item.get('connIPv6Enabled', '0')))
+            ipv6_status._wan_ipv6_conn_status = item.get('connStatusV6', '')
+            ipv6_status._wan_ipv6_addr_type = item.get('connIPv6AddressType', '')
+            ipv6_status._wan_ipv6_conntype = get_value(item, ['connType'], '')
+            ipv6_status._wan_ipv6_addr = get_ipv6(get_value(item, ['connIPv6Address'], '::'))
+            ipv6_status._wan_ipv6_gateway = get_ipv6(get_value(item, ['connIPv6Gateway'], '::'))
+            dns = get_value(item, ['connIPv6DnsServer'], '').split(',')
+            ipv6_status._wan_ipv6_pridns = get_ipv6(dns[0] if len(dns) > 0 else '::')
+            ipv6_status._wan_ipv6_snddns = get_ipv6(dns[1] if len(dns) > 1 else '::')
+            ipv6_status._ipv6_site_prefix_length = item.get('connIPv6PrefixLength', '')
+
+        return ipv6_status
 
     def set_wifi(self, wifi: Connection, enable: bool) -> None:
         if wifi not in self.WIFI_SET:
