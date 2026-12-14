@@ -161,6 +161,10 @@ class TplinkC5400XRouter(TplinkBaseRouter):
     def _wifi_write_prefixed(self) -> bool:
         return False
 
+    def reboot_mesh_node(self, mac: str) -> None:
+        raise NotImplementedError(
+            '{} does not support reboot_mesh_node'.format(type(self).__name__))
+
     def supports(self) -> bool:
         # Provider keeps the web-encrypted path for auto-detect; plain passwords go through
         # TplinkC1200Router (PKCS#1 fallback). Direct use of this class accepts a plain password.

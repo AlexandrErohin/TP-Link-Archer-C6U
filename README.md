@@ -262,7 +262,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_blocked_threats |   | How many threats HomeCare blocked, by kind, and the newest one's time, kind and category; never the client, owner, site or attacker (Archer C5400X) | [BlockedThreats](#blocked_threats) |
 | get_ip_mac_binding |   | Whether IP & MAC Binding is on and how many ARP entries and bindings there are (Archer C5400X) | [IpMacBinding](#ip_mac_binding) |
 | reboot |   | reboot router |
-| reboot_mesh_node | mac: str | Reboots one EasyMesh node (satellite) through the main router, like the web UI's mesh page (C6U/SG/AX72/V1_11). Only for nodes with `support_reboot`; use `reboot()` for the main router. Other clients raise `NotImplementedError` |   |
+| reboot_mesh_node | mac: str | Reboots one EasyMesh satellite through the main router (C6U/SG/AX72/V1_11), same form as the web mesh page. Callers may gate on `MeshNode.support_reboot` when the firmware sends it; use `reboot()` for the main router. Absent on other clients (`AttributeError`); C5400X/C1200 raise `NotImplementedError` |   |
 | pppoe_connect |   | Connect PPPoE WAN (XDR/R series only; WAN must be configured for PPPoE) |   |
 | pppoe_disconnect |   | Disconnect PPPoE WAN (XDR/R series only; WAN must be configured for PPPoE) |   |
 | set_ewan_connect | enable: bool | Ethernet WAN up/renew (`True`) or down/release (`False`): MR/VR and C6U/LuCI (DHCP WAN only) use DHCP RENEW/RELEASE; C80 uses `wan -linkUp` / `wan -linkDown` |   |
@@ -398,7 +398,7 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | mesh_type | mesh flavour, like - easymesh | str, None |
 | client_num | amount of clients connected to this node | int, None |
 | signal_level | EasyMesh uplink quality as a firmware-dependent bar level (not dBm) | int, None |
-| support_reboot | Can this node be rebooted from the main router (EasyMesh), see `reboot_mesh_node` | bool, None |
+| support_reboot | EasyMesh: firmware flag the web UI uses for a per-node reboot button; gate `reboot_mesh_node` on this when present (absent/`None` on older AX firmware) | bool, None |
 | hardware_version | Deco hardware version | str, None |
 | firmware_version | Deco firmware version string | str, None |
 | internet_status | Deco internet reachability, like - online | str, None |
@@ -1059,7 +1059,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - NX510v v1.0
 - NX600 v2.0
 - PGW2440 v1.0 (firmware 1.0.4; Wi-Fi clients / firmware / LAN IP and MAC / reboot via `TplinkPGW2440Router`, plaintext local password)
-- RE200 v3.0(local password; reported working)
+- RE200 v3.0 (local password; reported working)
 - RE235BE v1.0 (firmware 1.0.16, access point mode, via `TplinkRE235BERouter`)
 - RE305 4.0
 - RE315 1.0

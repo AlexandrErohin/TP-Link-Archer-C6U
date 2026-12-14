@@ -57,10 +57,6 @@ class AbstractRouter(ABC):
         raise NotImplementedError(
             '{} does not support get_mesh_clients'.format(type(self).__name__))
 
-    def reboot_mesh_node(self, mac: str) -> None:
-        raise NotImplementedError(
-            '{} does not support reboot_mesh_node'.format(type(self).__name__))
-
     @abstractmethod
     def reboot(self) -> None:
         pass

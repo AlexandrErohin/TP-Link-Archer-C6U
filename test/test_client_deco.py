@@ -974,10 +974,12 @@ class TestTPLinkDecoClient(TestCase):
         self.assertEqual(first.signal_5g, -47)
         self.assertEqual(second.signal_5g, -49)
 
-    def test_reboot_mesh_node_not_supported(self) -> None:
+    def test_reboot_mesh_node_absent(self) -> None:
+        # EasyMesh-only write: method lives on TplinkBaseRouter, not AbstractRouter.
+        # Deco mesh units reboot through reboot() + mac_list instead.
         client = TPLinkDecoClient('http://192.168.0.1', 'pwd')
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(AttributeError):
             client.reboot_mesh_node('5C-E9-31-27-C4-46')
 
     def test_default_timeout_is_60(self) -> None:

@@ -437,8 +437,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         """Reboot one EasyMesh node through the main router, as the web UI's mesh page does.
 
         ``mac`` is the node's MAC in any common notation, e.g. ``MeshNode.macaddr`` from
-        ``get_mesh_nodes()``. Only nodes reporting ``support_reboot`` can be rebooted this way;
-        use ``reboot()`` for the main router itself. Raises ``ValueError`` for an invalid MAC.
+        ``get_mesh_nodes()``. The web UI shows a reboot action when the node reports
+        ``support_reboot`` (newer firmware); this method sends the form for any valid MAC.
+        Use ``reboot()`` for the main router itself. Raises ``ValueError`` for an invalid MAC.
         """
         self.request(self._url_easymesh_device_manage,
                      urlencode({'operation': 'reboot', 'mac': str(EUI48(mac))}))
