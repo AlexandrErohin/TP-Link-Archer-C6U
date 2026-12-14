@@ -191,7 +191,11 @@ proof of a signing scheme, and supported model coverage remains limited
 SG and AX72 both expose a 512-bit auth key, and some SG firmwares omit
 SG/CE_RED certification (e.g. Archer BE600 US). Discovery therefore leaves a
 512-bit auth key unresolved; use `get_client()`, or construct
-`TplinkRouterSG` / `TplinkRouterAX72` directly. Classic LuCI historically
+`TplinkRouterSG` / `TplinkRouterAX72` directly. Over HTTPS, an SG firmware that
+answers the encrypted login with `no such callback` and reports `SG CLS L1 STAGE2`
+or `EU CE RED` (Archer AX72 v1.0 firmware 1.4.5) is retried once with a plain form
+body; later polls on that client stay on that transport. HTTP stays encrypted.
+Classic LuCI historically
 retries login once after a malformed or 403 response; `get_client_safe`
 disables that second try so a wrong password never burns two attempts — on a
 few firmwares a correct password that gets a transient first 403 may therefore

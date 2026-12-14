@@ -11,6 +11,7 @@
 ### Fixed
 
 - **V1_11:** `authorize()` fetches the RSA public key on every login. These firmwares (Archer AXE75, AX55) generate a new key pair on boot, so a cached key made every later poll fail and counted toward the web UI lockout. Login errors now report a top-level `errorcode` plus `failureCount` / `attemptsAllowed` / `remainTime` when the firmware sends them ([#296](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/296)).
+- **SG:** over HTTPS, a firmware that rejects the encrypted login with `no such callback` and reports `SG CLS L1 STAGE2` / `EU CE RED` (Archer AX72 v1.0 1.4.5) switches that client to a plain form body. HTTP, and certified devices whose encrypted login succeeds, stay on `sign`/`data` ([#267](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/267)).
 
 ## [5.45.0] - 2026-12-04
 

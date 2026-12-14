@@ -46,6 +46,11 @@ class TplinkRouterSG(TplinkBaseRouter):
 
     These routers use SHA256 + OAEP + HMAC-SHA256 instead of the standard
     MD5 + PKCS1_v1_5 + RSA encryption scheme.
+
+    A GDPR firmware (Archer AX72 v1.0 1.4.5) rejects that envelope over HTTPS
+    with ``no such callback``. After that rejection and a matching
+    certification, later logins and requests on this instance use a plain
+    form body. HTTP stays encrypted.
     """
 
     def __init__(self, host: str, password: str, username: str = 'admin',
@@ -61,6 +66,9 @@ class TplinkRouterSG(TplinkBaseRouter):
         self._pwdNN = ''
         self._pwdEE = ''
         self._data_block = 'data'
+        # GDPR firmwares over HTTPS reject sign/data and expect a plain form
+        # body. Latched for the life of this client after one such rejection.
+        self._plain_body = False
 
     def supports(self) -> bool:
         """Check if this router uses the SG encryption scheme.
@@ -207,8 +215,76 @@ class TplinkRouterSG(TplinkBaseRouter):
             sign += h.hexdigest()
         return sign
 
+    @staticmethod
+    def _is_plain_no_such_callback(resp) -> bool:
+        """True for a plaintext login refusal, not an encrypted ``data`` blob."""
+        if not isinstance(resp, dict) or resp.get('success') is not False:
+            return False
+        if resp.get('errorcode') != 'no such callback':
+            return False
+        data = resp.get('data')
+        return not (isinstance(data, str) and data)
+
+    @staticmethod
+    def _login_failure_message(payload: dict) -> str:
+        """errorcode may sit at the top level, with lockout counters in data."""
+        error_data = payload.get('data') or {}
+        if not isinstance(error_data, dict):
+            error_data = {}
+        errorcode = (payload.get('errorcode')
+                     or error_data.get('errorcode')
+                     or 'unknown')
+        detail = ''
+        if 'failureCount' in error_data or 'attemptsAllowed' in error_data:
+            detail = ' (failureCount={}, attemptsAllowed={})'.format(
+                error_data.get('failureCount'),
+                error_data.get('attemptsAllowed'))
+        return 'TplinkRouterSG - Login failed: {}{}'.format(errorcode, detail)
+
+    def _cannot_authorize(self, response, error) -> ClientException:
+        message = ('TplinkRouterSG - Cannot authorize! Error - {}; Response - {}'
+                   .format(error, response.text[:200] if response.text else ''))
+        if self._logger:
+            self._logger.debug(message)
+        return ClientException(message)
+
+    def _apply_login_session(self, payload: dict, response) -> None:
+        self._stok = payload['data']['stok']
+        if 'set-cookie' in response.headers:
+            regex_result = search(
+                r'sysauth=([^;]+)', response.headers['set-cookie'])
+            if regex_result:
+                self._sysauth = regex_result.group(1)
+        self._logged = True
+
+    def _authorize_plain(self) -> None:
+        """RSA password in a plain form body. No sign/data and no confirm=true."""
+        self._request_pwd_keys()
+        encrypted_pwd = self._rsa_v15_encrypt(self.password, self._pwdNN, self._pwdEE)
+        url = '{}/cgi-bin/luci/;stok=/login?form=login'.format(self.host)
+        body = 'operation=login&password={}'.format(encrypted_pwd)
+        response = post(
+            url, data=body, headers=self._headers_login,
+            timeout=self.timeout, verify=self._verify_ssl,
+        )
+        try:
+            resp = response.json()
+        except Exception as error:
+            raise self._cannot_authorize(response, error)
+        if not isinstance(resp, dict) or not resp.get('success'):
+            payload = resp if isinstance(resp, dict) else {}
+            raise ClientException(self._login_failure_message(payload))
+        try:
+            self._apply_login_session(resp, response)
+        except Exception as error:
+            raise self._cannot_authorize(response, error)
+
     def authorize(self) -> None:
-        """Authorize using SHA256 + OAEP encryption scheme."""
+        """Authorize using SHA256 + OAEP, or a plain form body once latched."""
+        if self._plain_body:
+            self._authorize_plain()
+            return
+
         self._request_pwd_keys()
         self._request_auth_keys()
 
@@ -238,41 +314,31 @@ class TplinkRouterSG(TplinkBaseRouter):
 
         try:
             resp = response.json()
+        except Exception as error:
+            raise self._cannot_authorize(response, error)
+
+        # GDPR over HTTPS cannot read operation from a sign/data body. Confirm
+        # the certification before leaving the encrypted scheme: the same
+        # labels also mark encrypted SG firmwares whose login still succeeds.
+        if self._is_plain_no_such_callback(resp):
+            if self.host.startswith('https://') and self._check_sg_certification():
+                self._plain_body = True
+                self._authorize_plain()
+                return
+            raise ClientException(self._login_failure_message(resp))
+
+        try:
             decrypted = json.loads(self._aes_decrypt(resp['data']))
 
             if not decrypted.get('success'):
-                error_data = decrypted.get('data') or {}
-                if not isinstance(error_data, dict):
-                    error_data = {}
-                # Some firmwares put errorcode at the top level and counters in data
-                # (e.g. {"errorcode":"exceeded max attempts","data":{"failureCount":10,...}}).
-                errorcode = (decrypted.get('errorcode')
-                             or error_data.get('errorcode')
-                             or 'unknown')
-                detail = ''
-                if 'failureCount' in error_data or 'attemptsAllowed' in error_data:
-                    detail = ' (failureCount={}, attemptsAllowed={})'.format(
-                        error_data.get('failureCount'),
-                        error_data.get('attemptsAllowed'))
-                raise ClientException(
-                    'TplinkRouterSG - Login failed: {}{}'.format(errorcode, detail))
+                raise ClientException(self._login_failure_message(decrypted))
 
-            self._stok = decrypted['data']['stok']
-            if 'set-cookie' in response.headers:
-                regex_result = search(
-                    r'sysauth=([^;]+)', response.headers['set-cookie'])
-                if regex_result:
-                    self._sysauth = regex_result.group(1)
-            self._logged = True
+            self._apply_login_session(decrypted, response)
 
         except ClientException:
             raise
-        except Exception as e:
-            error = ('TplinkRouterSG - Cannot authorize! Error - {}; Response - {}'
-                     .format(e, response.text[:200] if response.text else ''))
-            if self._logger:
-                self._logger.debug(error)
-            raise ClientException(error)
+        except Exception as error:
+            raise self._cannot_authorize(response, error)
 
     @staticmethod
     def _merge_path_and_body_params(path: str, data: str) -> tuple[str, str]:
@@ -312,12 +378,72 @@ class TplinkRouterSG(TplinkBaseRouter):
             new_path = '{}?{}'.format(base, urlencode(new_path_params))
         return new_path, urlencode(new_body)
 
+    @staticmethod
+    def _plain_path_and_body(path: str, data: str) -> tuple[str, str]:
+        """Keep ``form`` in the URL and move ``operation`` into the body.
+
+        The GDPR web UI sends the form name in the query and the operation in
+        the body. A duplicate ``operation`` in both places is rejected.
+        """
+        base, _, query = path.partition('?')
+        path_params = parse_qsl(query, keep_blank_values=True)
+        body_params = parse_qsl(data, keep_blank_values=True)
+        body_keys = {key for key, _ in body_params}
+        for key, value in path_params:
+            if key == 'operation' and key not in body_keys:
+                body_params.insert(0, (key, value))
+                body_keys.add(key)
+        kept = [(key, value) for key, value in path_params
+                if key not in body_keys and key != 'operation']
+        new_path = base if not kept else '{}?{}'.format(base, urlencode(kept))
+        return new_path, urlencode(body_params)
+
+    def _request_plain(self, path: str, data: str,
+                       ignore_response: bool = False,
+                       ignore_errors: bool = False) -> dict | None:
+        path, body = self._plain_path_and_body(path, data)
+        url = '{}/cgi-bin/luci/;stok={}/{}'.format(self.host, self._stok, path)
+        headers = self._headers_request.copy()
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        response = post(
+            url, data=body, headers=headers,
+            cookies={'sysauth': self._sysauth},
+            timeout=self.timeout, verify=self._verify_ssl,
+        )
+        if ignore_response:
+            return None
+        try:
+            resp = response.json()
+        except Exception as error:
+            message = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
+                       .format(error, path, response.text[:200] if response.text else ''))
+            if self._logger:
+                self._logger.debug(message)
+            raise ClientError(message)
+        if isinstance(resp, dict) and self._is_valid_response(resp):
+            self._remember_envelope(resp)
+            return resp.get(self._data_block, resp)
+        if ignore_errors:
+            return resp
+        message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
+                   .format(path, response.text[:200] if response.text else ''))
+        if self._logger:
+            self._logger.debug(message)
+        raise ClientError(message)
+
     def request(self, path: str, data: str,
                 ignore_response: bool = False,
                 ignore_errors: bool = False) -> dict | None:
-        """Make an authenticated request using HMAC-SHA256 signatures."""
+        """Make an authenticated request using HMAC-SHA256 signatures.
+
+        Once ``_plain_body`` is latched, the same call sends a form body and
+        reads plain JSON instead.
+        """
         if self._logged is False:
             raise Exception('Not authorised')
+
+        if self._plain_body:
+            return self._request_plain(path, data, ignore_response, ignore_errors)
 
         is_write = 'operation=write' in data or 'operation=save' in data or 'operation=update' in data
         path, data = self._merge_path_and_body_params(path, data)
