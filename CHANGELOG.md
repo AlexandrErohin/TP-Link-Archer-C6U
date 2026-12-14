@@ -1,5 +1,11 @@
 # Changelog
 
+## [UNRELEASED]
+
+### Added
+
+- **MR / VR:** `get_mesh_nodes()` / `get_mesh_clients()` via cgi OneMesh OIDs (`GET ONEMESH` probe, then `SET ONEMESH_RT` + `GL ONEMESH_TOPO`). Unsupported or empty probe answers latch `_onemesh` off before any `SET`. Classic act clients only; EX / JSON-act heirs keep `NotImplementedError`. Topology rows are normalized with `_to_list` and act newline unescaping. Head node role is `main_router` (same as C6U OneMesh). ([#297](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/297)).
+
 ## [5.45.0] - 2026-12-04
 
 ### Added

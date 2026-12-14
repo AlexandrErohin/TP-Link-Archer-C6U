@@ -206,8 +206,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -388,7 +388,7 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | is_main_router | True when role is `main_router` (EasyMesh) or `master` (Deco) | bool |
 | name | node name | str, None |
 | model | node model, like - Archer AX55 / X50 | str, None |
-| role | EasyMesh: `main_router` / `satellite_router`; Deco: `master` / `slave` | str, None |
+| role | EasyMesh / C6U+MR OneMesh: `main_router` (satellites may be `satellite_router` or `extender`); Deco: `master` / `slave` | str, None |
 | status | node status, like - connected (on Deco, mirrors `group_status`) | str, None |
 | device_type | node type, like - WirelessRouter, RangeExtender | str, None |
 | vendor | node vendor | str, None |
@@ -409,7 +409,8 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11 via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, or MR/VR cgi `ONEMESH_TOPO`,
+via `get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
 by matching MAC.
 
