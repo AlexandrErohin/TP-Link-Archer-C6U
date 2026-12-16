@@ -28,7 +28,7 @@ from tplinkrouterc6u import (
     IsolatedDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientError
+from tplinkrouterc6u.common.exception import ClientError, UnsupportedForm
 
 
 class TestTPLinkClient(TestCase):
@@ -1494,7 +1494,7 @@ class TestTPLinkClient(TestCase):
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
-                raise ClientException()
+                raise UnsupportedForm()
 
         client = TPLinkRouterTest('', '')
 
@@ -1609,8 +1609,8 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result[1].clients[0].rx_rate, 72)
         self.assertEqual(result[1].clients[0].tx_rate, 14)
 
-    def test_get_mesh_clients_detail_errors_are_skipped(self) -> None:
-        """A failing mesh_sclient_detail must not abort get_mesh_clients or disable EasyMesh."""
+    def test_get_mesh_clients_unsupported_details_are_skipped(self) -> None:
+        """An unsupported mesh_sclient_detail must not abort get_mesh_clients or disable EasyMesh."""
         response_easymesh_list = '''
 {
     "success": true,
@@ -1644,7 +1644,7 @@ class TestTPLinkClient(TestCase):
                 if path.startswith('admin/easymesh_network?form=mesh_sclient_detail'):
                     mac = TestTPLinkClient._easymesh_sclient_mac(path, data)
                     if mac == '24-00-00-00-00-18':
-                        raise ClientException('detail failed')
+                        raise UnsupportedForm('detail unsupported')
                     if mac == '60-00-00-00-00-F5':
                         return loads(response_sclient_ax23)['data']
                 raise ClientException()
@@ -1665,7 +1665,7 @@ class TestTPLinkClient(TestCase):
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
-                raise ClientException()
+                raise UnsupportedForm()
 
         client = TPLinkRouterTest('', '')
         self.assertEqual(client.get_mesh_clients(), [])
@@ -1707,7 +1707,7 @@ class TestTPLinkClient(TestCase):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
                 if path == easymesh_device_list_path:
-                    raise ClientException('no easymesh')
+                    raise UnsupportedForm('no easymesh')
                 if path == onemesh_topology_path:
                     return loads(response_onemesh)['data']
                 raise ClientException()
@@ -1767,7 +1767,7 @@ class TestTPLinkClient(TestCase):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
                 if path == easymesh_device_list_path:
-                    raise ClientException('no easymesh')
+                    raise UnsupportedForm('no easymesh')
                 if path == onemesh_topology_path:
                     return loads(response_onemesh)['data']
                 raise ClientException()
@@ -1802,7 +1802,7 @@ class TestTPLinkClient(TestCase):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
                 if path == easymesh_device_list_path:
-                    raise ClientException('no easymesh')
+                    raise UnsupportedForm('no easymesh')
                 if path == onemesh_topology_path:
                     return None
                 raise ClientException()

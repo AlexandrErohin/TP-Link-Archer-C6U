@@ -34,7 +34,7 @@ from tplinkrouterc6u.common.dataclass import (
     IsolatedDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, UnsupportedForm
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from abc import abstractmethod
 
@@ -90,6 +90,8 @@ class TplinkRequest:
                         self._encryption.aes_decrypt(response.text))
                 except Exception:
                     pass
+        if isinstance(data, dict) and data.get('errorcode') == 'no such callback':
+            raise UnsupportedForm('Response with error: no such callback')
         error = ('TplinkRouter - {} - Response with error; Request {} - Response {}'
                  .format(self.__class__.__name__, path, data)) if not error else error
         if self._logger:
@@ -624,63 +626,31 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         return status
 
-    def get_mesh_nodes(self) -> list[MeshNode]:
-        """Return nodes reported by the main EasyMesh or OneMesh router.
-
-        Returns an empty list on routers that do not run EasyMesh or OneMesh: they answer
-        the form with an error, which latches ``_easymesh`` / ``_onemesh`` off so later
-        ``get_mesh_nodes`` / ``get_mesh_clients`` calls skip the probe.
-        A successful empty EasyMesh list does not fall through to OneMesh.
-        """
-        if not self._easymesh and not self._onemesh:
-            return []
-
+    def _mesh_topology(self, easy, one):
+        # Only an explicit unsupported callback is stable for this session.
         if self._easymesh:
             try:
                 data = self.request(self._url_easymesh_device_list, 'operation=read')
-            except Exception:
+            except UnsupportedForm:
                 self._easymesh = False
             else:
-                return self._parse_easymesh_nodes(data)
-
+                return easy(data)
         if self._onemesh:
             try:
                 data = self.request(self._url_onemesh_topology, 'operation=read')
-            except Exception:
+            except UnsupportedForm:
                 self._onemesh = False
-                return []
-            return self._parse_onemesh_nodes(data) if data else []
-
+            else:
+                return one(data) if data else []
         return []
+
+    def get_mesh_nodes(self) -> list[MeshNode]:
+        """Read EasyMesh or OneMesh nodes. Propagate transient failures."""
+        return self._mesh_topology(self._parse_easymesh_nodes, self._parse_onemesh_nodes)
 
     def get_mesh_clients(self) -> list[MeshApClients]:
-        """Return mesh APs with the clients reported by each.
-
-        EasyMesh uses ``mesh_sclient_detail`` per AP; OneMesh returns nodes and clients
-        in one ``mesh_topology`` payload. Returns an empty list on routers without
-        EasyMesh or OneMesh (same latches as ``get_mesh_nodes``). A successful empty
-        EasyMesh list does not fall through to OneMesh.
-        """
-        if not self._easymesh and not self._onemesh:
-            return []
-
-        if self._easymesh:
-            try:
-                easymesh_device_list = self.request(self._url_easymesh_device_list, 'operation=read')
-            except Exception:
-                self._easymesh = False
-            else:
-                return self._parse_easymesh_clients(easymesh_device_list)
-
-        if self._onemesh:
-            try:
-                data = self.request(self._url_onemesh_topology, 'operation=read')
-            except Exception:
-                self._onemesh = False
-                return []
-            return self._parse_onemesh_clients(data) if data else []
-
-        return []
+        """Read mesh associations without caching transient failures as missing features."""
+        return self._mesh_topology(self._parse_easymesh_clients, self._parse_onemesh_clients)
 
     @staticmethod
     def _mesh_optional_int(value) -> int | None:
@@ -767,7 +737,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 continue
             try:
                 sclient_detail = self._request_easymesh_sclient_detail(ap_mac)
-            except Exception:
+            except UnsupportedForm:
                 continue
             if not sclient_detail:
                 continue

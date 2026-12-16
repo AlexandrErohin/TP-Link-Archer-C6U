@@ -8,3 +8,7 @@ class ClientError(ClientException):
 
 class AuthorizeError(ClientException):
     pass
+
+
+class UnsupportedForm(ClientError):
+    """The router explicitly rejected the form with no such callback."""
