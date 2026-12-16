@@ -107,15 +107,15 @@ try:
     # Get EasyMesh nodes (empty list when the router runs no mesh)
     try:
         for node in router.get_mesh_nodes():
-            print(f"{node.name:24} {node.model:16} {node.macaddr} {node.ipaddr:16s} "
-                  f"{node.role:16} clients={node.client_num}")
+            print(f"{(node.name or ''):24} {(node.model or ''):16} {node.macaddr} "
+                  f"{(node.ipaddr or ''):16s} {(node.role or ''):16} clients={node.client_num}")
     except NotImplementedError:
         pass
 
-    # EasyMesh clients per AP (C6U/SG). Merge onto status.devices by MAC for ap_name / signal
+    # EasyMesh clients per AP (C6U/SG/C80). Merge onto status.devices by MAC for ap_name / signal
     try:
         for ap in router.get_mesh_clients():
-            print(f"{ap.name:24} {ap.macaddr} clients={len(ap.clients)}")
+            print(f"{(ap.name or ''):24} {ap.macaddr} clients={len(ap.clients)}")
             for client in ap.clients:
                 print(f"  {client.macaddr} {client.hostname} signal={client.signal}")
     except NotImplementedError:
@@ -210,8 +210,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -353,15 +353,15 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | ipaddr | client ip address | str |
 | ipaddress | client ip address | ipaddress |
 | hostname | client hostname | str |
-| packets_sent | total packets sent | int, None |
-| packets_received | total packets received | int, None |
+| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Wired counters on HX510 are shared across clients and stay unset | int, None |
+| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Wired counters stay unset | int, None |
 | down_speed | download / receive speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `rx_rate`, for compatibility) | int, None |
 | up_speed | upload / transmit speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `tx_rate`, for compatibility) | int, None |
-| tx_rate | transmit rate (Mbps) | int, None |
-| rx_rate | receive rate (Mbps) | int, None |
-| online_time | client online time (seconds) | float, None |
+| tx_rate | transmit rate in Mbps, except EX (`TPLinkEXClient`): kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV.lastDataDownlinkRate` (router transmit toward the client). Wi-Fi clients only. Several active rows for one MAC keep the higher rate | int, None |
+| rx_rate | receive rate in Mbps, except EX: kbit/s from `lastDataUplinkRate` (client toward the router). Wi-Fi clients only. Several active rows keep the higher rate | int, None |
+| online_time | client online time (seconds). EX: wired clients only, seconds since `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wi-Fi association time is not used | float, None |
 | traffic_usage | total traffic usage (bytes) | int, None |
-| signal | Signal strength | int, None |
+| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
 | active | Is active device | bool |
 | ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
@@ -376,6 +376,16 @@ node is a satellite whose `parent_macaddr` points at the node it uplinks through
 be another satellite in a multi-hop mesh. The main router reports no uplink; the bar level /
 `support_reboot` are only sent by newer firmware (seen on BE series, absent on AX series).
 `signal_level` is a firmware-dependent bar level (not dBm): observed as 1–3 on BE and up to 5 on AX.
+
+**EasyMesh (C80).** The firmware answers only its agent list, so the router itself is prepended as
+the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents use role
+`satellite_router` and fill `connect_type` (`wired` / `wireless`), `signal_level` (bar level) and
+`client_num`; names are percent-decoded like the web UI shows them. There is **no** `parent_macaddr`
+in this payload (multi-hop uplink is not exposed on the controller list). `get_mesh_clients()`
+prepends the same controller AP (clients for that entry stay empty — they are not in this payload)
+and carries every agent's clients inline in one answer; `webAccess` lands in `MeshNode.web_access`
+(whether the agent's own web UI is reachable; observed `False` on wired satellite routers). A bare
+firmware error (no mesh) returns `[]` and latches off further probes; network errors propagate.
 
 **Deco.** Roles are `master` / `slave` (`is_main_router` accepts both vocabularies). Backhaul quality
 is per-band dBm in `signal_2g` / `signal_5g` (plus rx/tx rates); connection state is in
@@ -398,11 +408,12 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | device_type | node type, like - WirelessRouter, RangeExtender | str, None |
 | vendor | node vendor | str, None |
 | location | node location as set in the router UI | str, None |
-| connect_type | uplink type - `wire` or `wireless` | str, None |
+| connect_type | uplink type - `wired` or `wireless` (EasyMesh maps firmware `wire` → `wired`) | str, None |
 | mesh_type | mesh flavour, like - easymesh | str, None |
 | client_num | amount of clients connected to this node | int, None |
 | signal_level | EasyMesh uplink quality as a firmware-dependent bar level (not dBm) | int, None |
 | support_reboot | EasyMesh: firmware flag the web UI uses for a per-node reboot button; gate `reboot_mesh_node` on this when present (absent/`None` on older AX firmware) | bool, None |
+| web_access | is the agent's own web UI reachable (C80 EasyMesh `webAccess`) | bool, None |
 | hardware_version | Deco hardware version | str, None |
 | firmware_version | Deco firmware version string | str, None |
 | internet_status | Deco internet reachability, like - online | str, None |
@@ -414,8 +425,8 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, or MR/VR cgi `ONEMESH_TOPO`,
-via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`, or
+C80-style inline `mesh_nclient_list` via `get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
 by matching MAC.
 
@@ -426,7 +437,7 @@ by matching MAC.
 | macaddress | AP mac address | macaddress.EUI48, None |
 | macaddr_24g / macaddr_5g / macaddr_6g | AP radio mac addresses when the firmware reports them | str, None |
 | macaddress_24g / macaddress_5g / macaddress_6g | AP radio mac addresses | macaddress.EUI48, None |
-| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed when reported | int, None |
+| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed as the firmware integer (C6U / MR / C80); C80 also reports wired `link_speed_wire`, which is not mapped here | int, None |
 | signal_level_24g / signal_level_5g / signal_level_6g | Per-band signal bar level when reported | int, None |
 | signal_strength_24g / signal_strength_5g / signal_strength_6g | Per-band signal strength when reported | int, None |
 | clients | clients associated with this AP | [[MeshClient]](#MeshClient) |
@@ -1063,7 +1074,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - EX511 v2.0
 - EX920 v1.0
 - HB810 v2.6
-- HX510 v1.0
+- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`)
 - M8550 v1
 - NE200-Outdoor v1.0
 - NE211-Outdoor v1.0
