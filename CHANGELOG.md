@@ -2,6 +2,10 @@
 
 ## [UNRELEASED]
 
+### Fixed
+
+- **C6U / SG / AX72 / V1_11:** `get_ipv4_status().lan_ipv4_dhcp_enable` stays `None` when the key is absent, empty, null or unrecognized (no longer `False` from a default `''`). Present `on`/`off`/`enable`/`disable` (and the usual yes/true/1 synonyms) parse to bool. Incomplete Access Control enable/mode and incomplete VPN client status (missing required flags, invalid MAC, `None` table, non-object row) raise `ClientError` instead of guessing disabled/blacklist/zero-MAC. VPN get/set accept bare lists and `{"list": [...]}` envelopes; access mode is case-insensitive. ([#305](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/305)).
+
 ### Added
 
 - **EX:** `get_status()` fills per-client metrics when the firmware has the objects (HX510 v2.0): Wi-Fi `signal` (dBm) and `packets_sent` / `packets_received` from `DEV2_ADT_WIFI_CLIENT`; `tx_rate` / `rx_rate` in kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV` (`lastDataDownlinkRate` is the router transmit toward the client); wired `online_time` from `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wired packet and speed counters stay unset (on HX510 they are shared across clients). Wi-Fi `associationTime` is not used. The probe never adds devices. Each source latches off when the reply has no data block; a timeout or `ClientError` is retried on the next poll, and an empty list stays enabled. Inactive rows are ignored, and a later row does not clear a value already parsed. On the EasyMesh fallback the association tables already read in that poll are reused. ([#300](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/300)).

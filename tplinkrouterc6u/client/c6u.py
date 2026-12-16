@@ -901,8 +901,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         ipv4_status._wan_ipv4_snddns = get_ip(data.get('wan_ipv4_snddns', '0.0.0.0'))
         ipv4_status._lan_macaddr = get_mac(data.get('lan_macaddr', '00:00:00:00:00:00'))
         ipv4_status._lan_ipv4_ipaddr = get_ip(data.get('lan_ipv4_ipaddr', '0.0.0.0'))
-        if 'lan_ipv4_dhcp_enable' in data:
-            ipv4_status.lan_ipv4_dhcp_enable = self._status_flag(data, 'lan_ipv4_dhcp_enable')
+        # Optional bool | None: missing / empty / unknown stay None; do not fail the whole status.
+        ipv4_status.lan_ipv4_dhcp_enable = self._status_flag(
+            data, 'lan_ipv4_dhcp_enable', required=False)
         ipv4_status._lan_ipv4_netmask = get_ip(data.get('lan_ipv4_netmask', '0.0.0.0'))
         ipv4_status.remote = self._str2bool(data.get('remote', '')) if data.get('remote') else None
 
@@ -1160,23 +1161,48 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 raise ClientException('Router accepted the removal of reservation {} but kept it'.format(macaddr))
 
     @staticmethod
-    def _status_flag(data: dict, field: str) -> bool:
-        value = str(data.get(field)).lower() if isinstance(data, dict) else ''
-        if value in ('yes', 'true', 'on', '1'):
+    def _status_flag(data: dict, field: str, required: bool = True) -> bool | None:
+        """Parse an on/off-style firmware flag.
+
+        Accepts ``yes`` / ``true`` / ``on`` / ``1`` / ``enable`` and
+        ``no`` / ``false`` / ``off`` / ``0`` / ``disable``. When ``required`` is
+        false (optional ``bool | None`` fields), a missing, empty, null or
+        unknown value returns ``None`` instead of raising.
+        """
+        if not isinstance(data, dict) or field not in data:
+            if required:
+                raise ClientError('Missing or invalid status field: {}'.format(field))
+            return None
+        raw = data.get(field)
+        if raw is None or raw == '':
+            if required:
+                raise ClientError('Missing or invalid status field: {}'.format(field))
+            return None
+        value = str(raw).lower()
+        if value in ('yes', 'true', 'on', '1', 'enable'):
             return True
-        if value in ('no', 'false', 'off', '0'):
+        if value in ('no', 'false', 'off', '0', 'disable'):
             return False
-        raise ClientError('Missing or invalid status field: {}'.format(field))
+        if required:
+            raise ClientError('Missing or invalid status field: {}'.format(field))
+        return None
 
     def get_access_control(self) -> AccessControlStatus:
-        """Access Control enable flag and blacklist/whitelist mode."""
+        """Access Control enable flag and blacklist/whitelist mode.
+
+        Raises ``ClientError`` when enable or access_mode is missing or not a
+        known on/off / white/black value (C6U / SG family).
+        """
         enable = self.request(self._url_access_control_enable, 'operation=read')
         mode = self.request(self._url_access_control_mode, 'operation=read')
         modes = {'white': 'whitelist', 'black': 'blacklist'}
         value = mode.get('access_mode') if isinstance(mode, dict) else None
-        if not isinstance(value, str) or value not in modes:
+        if not isinstance(value, str):
             raise ClientError('Missing or invalid access mode')
-        return AccessControlStatus(self._status_flag(enable, 'enable'), modes[value])
+        key = value.lower()
+        if key not in modes:
+            raise ClientError('Missing or invalid access mode')
+        return AccessControlStatus(self._status_flag(enable, 'enable'), modes[key])
 
     def set_access_control(self, enable: bool | None = None, mode: str | None = None) -> None:
         """Set Access Control enable and/or mode without touching the blacklist.
@@ -1635,12 +1661,20 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self.request(path, data)
 
     def get_vpn_client_status(self) -> VpnClientStatus:
+        """VPN client enable flag, server profiles and device whitelist.
+
+        Accepts bare lists and ``{"list": [...]}`` envelopes (same as reservation
+        loads). Raises ``ClientError`` when a required flag, MAC or row shape is
+        missing or invalid; unknown protocol still raises ``ClientException``.
+        """
         enable_data = self.request(self._url_vpn_client_enable, 'operation=read')
         server_data = self.request(self._url_vpn_client_server, 'operation=load')
         device_data = self.request(self._url_vpn_client_user_list, 'operation=load')
 
         servers = []
         for item in self._as_list(server_data, 'list', 'VPN profiles'):
+            if not isinstance(item, dict):
+                raise ClientError('VPN profiles response contains a non-object row')
             try:
                 protocol = VpnClientServerProtocol(item.get('type', ''))
             except ValueError:
@@ -1655,6 +1689,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         devices = []
         for item in self._as_list(device_data, 'list', 'VPN devices'):
+            if not isinstance(item, dict):
+                raise ClientError('VPN devices response contains a non-object row')
             try:
                 mac = EUI48(item['mac'])
             except (KeyError, TypeError, ValueError) as exc:
@@ -1684,8 +1720,13 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         only one server can be active at a time.
         When enable=False and the server is already inactive, this is a no-op.
         """
-        data = self.request(self._url_vpn_client_server, 'operation=load')
-        target = next((item for item in data if item.get('key') == server_id), None)
+        rows = self._as_list(
+            self.request(self._url_vpn_client_server, 'operation=load'),
+            'list', 'VPN profiles')
+        for item in rows:
+            if not isinstance(item, dict):
+                raise ClientError('VPN profiles response contains a non-object row')
+        target = next((item for item in rows if item.get('key') == server_id), None)
         if target is None:
             raise ClientException('VPN server not found: {}'.format(server_id))
         desired = 'on' if enable else 'off'
@@ -1703,9 +1744,16 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self.request(self._url_vpn_client_server, payload)
 
     def set_vpn_client_device(self, mac: str, enable: bool) -> None:
-        data = self.request(self._url_vpn_client_user_list, 'operation=load')
+        rows = self._as_list(
+            self.request(self._url_vpn_client_user_list, 'operation=load'),
+            'list', 'VPN devices')
+        for item in rows:
+            if not isinstance(item, dict):
+                raise ClientError('VPN devices response contains a non-object row')
         normalized = get_mac(mac)
-        target = next((item for item in data if get_mac(item.get('mac', '')) == normalized), None)
+        target = next(
+            (item for item in rows if get_mac(item.get('mac', '')) == normalized),
+            None)
         if target is None:
             raise ClientException('Device not found in VPN whitelist: {}'.format(mac))
         old = dict(target)

@@ -221,7 +221,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | add_ipv4_port_forward | name: str, external_port: str \| int, internal_port: str \| int, ipaddr: str, protocol: str = 'TCP', enable: bool = True | Adds an IPv4 port forwarding rule; `external_port` accepts a single port or a `start-end` range, `protocol` is TCP/UDP/ALL (Archer / LuCI clients) |   |
 | update_ipv4_port_forward | name: str, new_name: str = None, external_port: str \| int = None, internal_port: str \| int = None, ipaddr: str = None, protocol: str = None, enable: bool = None | Updates an IPv4 port forwarding rule identified by its name (Archer / LuCI clients) |   |
 | delete_ipv4_port_forward | name: str | Deletes an IPv4 port forwarding rule by name (Archer / LuCI clients) |   |
-| get_access_control |   | Access Control enable flag and mode (`blacklist` / `whitelist`) (Archer C80 / C24, C6U / SG family) | [[AccessControlStatus]](#access_control_status) |
+| get_access_control |   | Access Control enable flag and mode (`blacklist` / `whitelist`) (Archer C80 / C24, C6U / SG family). On C6U / SG incomplete or unknown enable/mode raises `ClientError` | [[AccessControlStatus]](#access_control_status) |
 | set_access_control | enable: bool = None, mode: str = None | Turn Access Control on/off and/or set `blacklist` / `whitelist` mode; omit a field to leave it unchanged (Archer C80 / C24, C6U / SG family) |   |
 | get_blocked_devices |   | Devices on the Access Control blacklist (Archer C80 / C24, C6U / SG family); the list is kept even while Access Control is off or in whitelist mode | [[BlockedDevice]](#blocked_device) |
 | block_device | mac: str, name: str = '' | Add a device to the Access Control blacklist only; does not enable Access Control or change mode — use `set_access_control` for that (Archer C80 / C24, C6U / SG family). Already listed MACs are left as they are. On C6U / SG the list is reloaded afterwards and `ClientException` is raised if the router did not store the entry or the list is full |   |
@@ -274,7 +274,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | logout |   | logout after all is done |
 | get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount | [VPNStatus](#vpn_status) |
 | set_vpn | vpn: [VPN](#vpn), enable: bool | Turn on/off VPN |   |
-| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices | [VpnClientStatus](#vpn_client_status) |
+| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
 | set_vpn_client | enable: bool | Turn VPN client on or off |   |
 | set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
 | set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address |   |
@@ -547,7 +547,7 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | lan_macaddress | router LAN mac address | macaddress.EUI48, None |
 | lan_ipv4_ipaddr | router LAN IP address | str, None |
 | lan_ipv4_ipaddress | router LAN IP address | ipaddress.IPv4Address, None |
-| lan_ipv4_dhcp_enable | router LAN DHCP enabled | bool |
+| lan_ipv4_dhcp_enable | router LAN DHCP enabled | bool, None |
 | lan_ipv4_netmask | router LAN IP netmask | str, None |
 | lan_ipv4_netmask_address | router LAN IP netmask | ipaddress.IPv4Address, None |
 | remote | router remote | bool, None |
