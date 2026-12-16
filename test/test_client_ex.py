@@ -295,7 +295,142 @@ class TestTPLinkEXClient(TestCase):
         status = client.get_status()
 
         self.assertEqual(len(status.devices), 1)
-        self.assertFalse(any(r and 'DEV2_WIFI_APDEV' in r for r in requested))
+        # The EasyMesh client-list path (both assoc tables in one request) and the controller
+        # OID must stay unused when the host table is populated. The optional per-client
+        # metrics probe may query single assoc objects; it never adds devices.
+        self.assertFalse(any(r and 'DEV2_WIFI_APDEV_ASSOCDEV' in r and 'DEV2_WIFI_APDEV_ETHASSOCDEV' in r
+                             for r in requested))
+        self.assertFalse(any(r and '"DEV2_WIFI_APDEV"' in r for r in requested))
+
+    @staticmethod
+    def _hx510_client(host_entry: str, replies: dict, requested: list):
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                requested.append(data_str)
+                if method == 'GET' or not data_str:
+                    return 200, ''
+                for oid, reply in replies.items():
+                    if '"{}"'.format(oid) in data_str:
+                        if isinstance(reply, Exception):
+                            raise reply
+                        return 200, reply
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.4.1",'
+                                 '"stack":"1,0,0,0,0,0"}],"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, host_entry
+                return 200, '{"success":true, "errorcode":0}'
+
+        return TPLinkEXClientTest('', '')
+
+    HX510_HOST_ENTRY = (
+        '{"data":[{"active":"1","X_TP_LanConnType":"1","physAddress":"AA-BB-CC-00-00-01",'
+        '"IPAddress":"192.168.1.10","hostName":"phone","stack":"1,0,0,0,0,0"},'
+        '{"active":"1","X_TP_LanConnType":"0","physAddress":"AA-BB-CC-00-00-02",'
+        '"IPAddress":"192.168.1.11","hostName":"pc","stack":"1,0,0,0,0,0"}],'
+        '"operation":"gl","oid":"DEV2_HOST_ENTRY","success":true}')
+    HX510_WIFI_CLIENT = (
+        '{"data":[{"MACAddress":"AA:BB:CC:00:00:01","signalStrength":"-53","packetsSent":"100",'
+        '"packetsReceived":"200","stack":"1,0,0,0,0,0"}],"operation":"gl","oid":"DEV2_ADT_WIFI_CLIENT","success":true}')
+    HX510_ASSOC = (
+        '{"data":[{"MACAddress":"AA:BB:CC:00:00:01","lastDataDownlinkRate":"866000",'
+        '"lastDataUplinkRate":"433000","active":"1","stack":"1,2,1,1,0,0"}],"operation":"gl",'
+        '"oid":"DEV2_WIFI_APDEV_ASSOCDEV","success":true}')
+    HX510_ETH = (
+        '{"data":[{"MACAddress":"AA:BB:CC:00:00:02","downSpeed":"10","upSpeed":"20","bytesSent":"1000",'
+        '"bytesReceived":"2000","packetsSent":"5","packetReceived":"6","associationTime":"2020-01-01T00:00:00+00:00",'
+        '"active":"1","stack":"1,0,0,0,0,0"}],"operation":"gl","oid":"DEV2_WIFI_APDEV_ETHASSOCDEV","success":true}')
+
+    def test_get_status_host_entry_fills_client_metrics(self) -> None:
+        requested = []
+        client = self._hx510_client(self.HX510_HOST_ENTRY, {
+            'DEV2_ADT_WIFI_CLIENT': self.HX510_WIFI_CLIENT,
+            'DEV2_WIFI_APDEV_ASSOCDEV': self.HX510_ASSOC,
+            'DEV2_WIFI_APDEV_ETHASSOCDEV': self.HX510_ETH,
+        }, requested)
+
+        status = client.get_status()
+
+        self.assertEqual(len(status.devices), 2)
+        wifi = [d for d in status.devices if d.hostname == 'phone'][0]
+        wired = [d for d in status.devices if d.hostname == 'pc'][0]
+        self.assertEqual(wifi.signal, -53)
+        self.assertEqual(wifi.packets_sent, 100)
+        self.assertEqual(wifi.packets_received, 200)
+        self.assertEqual(wifi.tx_rate, 866000)
+        self.assertEqual(wifi.rx_rate, 433000)
+        self.assertIsNotNone(wired.online_time)
+        # shared wired counters and speeds are not mapped onto a single client
+        self.assertIsNone(wired.down_speed)
+        self.assertIsNone(wired.up_speed)
+        self.assertIsNone(wired.packets_sent)
+        self.assertIsNone(wired.packets_received)
+        self.assertIsNone(wired.traffic_usage)
+        self.assertFalse(any(r and 'DEV2_WIFI_APDEV_ASSOCDEV' in r and 'DEV2_WIFI_APDEV_ETHASSOCDEV' in r
+                             for r in requested))
+
+    def test_get_status_client_metrics_empty_list_does_not_latch_off(self) -> None:
+        empty = '{{"data":[],"operation":"gl","oid":"{}","success":true}}'
+        replies = {
+            'DEV2_ADT_WIFI_CLIENT': empty.format('DEV2_ADT_WIFI_CLIENT'),
+            'DEV2_WIFI_APDEV_ASSOCDEV': empty.format('DEV2_WIFI_APDEV_ASSOCDEV'),
+            'DEV2_WIFI_APDEV_ETHASSOCDEV': empty.format('DEV2_WIFI_APDEV_ETHASSOCDEV'),
+        }
+        requested = []
+        client = self._hx510_client(self.HX510_HOST_ENTRY, replies, requested)
+
+        client.get_status()
+        self.assertTrue(client._client_wifi_stats_support)
+        self.assertTrue(client._client_wifi_rates_support)
+        self.assertTrue(client._client_eth_stats_support)
+
+        replies.update({
+            'DEV2_ADT_WIFI_CLIENT': self.HX510_WIFI_CLIENT,
+            'DEV2_WIFI_APDEV_ASSOCDEV': self.HX510_ASSOC,
+            'DEV2_WIFI_APDEV_ETHASSOCDEV': self.HX510_ETH,
+        })
+        status = client.get_status()
+
+        wifi = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(wifi.signal, -53)
+        self.assertEqual(wifi.tx_rate, 866000)
+
+    def test_get_status_client_metrics_exception_latches_off(self) -> None:
+        replies = {
+            'DEV2_ADT_WIFI_CLIENT': Exception('boom'),
+            'DEV2_WIFI_APDEV_ASSOCDEV': self.HX510_ASSOC,
+            'DEV2_WIFI_APDEV_ETHASSOCDEV': self.HX510_ETH,
+        }
+        requested = []
+        client = self._hx510_client(self.HX510_HOST_ENTRY, replies, requested)
+
+        status = client.get_status()
+        self.assertFalse(client._client_wifi_stats_support)
+        self.assertEqual(len(status.devices), 2)
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        # the other sources still work
+        self.assertEqual(phone.tx_rate, 866000)
+
+        requested.clear()
+        client.get_status()
+        self.assertFalse(any(r and 'DEV2_ADT_WIFI_CLIENT' in r for r in requested))
+
+    def test_get_status_client_metrics_missing_data_latches_off(self) -> None:
+        requested = []
+        client = self._hx510_client(self.HX510_HOST_ENTRY, {}, requested)
+
+        status = client.get_status()
+        self.assertEqual(len(status.devices), 2)
+        self.assertFalse(client._client_wifi_stats_support)
+        self.assertFalse(client._client_wifi_rates_support)
+        self.assertFalse(client._client_eth_stats_support)
+
+        requested.clear()
+        client.get_status()
+        self.assertFalse(any(r and ('DEV2_ADT_WIFI_CLIENT' in r or 'DEV2_WIFI_APDEV' in r) for r in requested))
 
     def test_get_status_easymesh_lan_ok_empty_host(self) -> None:
         # Intermittent VX231v case: DEV2_ADT_LAN still populated while DEV2_HOST_ENTRY is empty
