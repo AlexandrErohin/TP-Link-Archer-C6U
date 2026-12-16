@@ -47,6 +47,14 @@ class TestTPLinkC3200Router(TestCase):
         self.assertEqual(session.post.call_args.kwargs.get('timeout'), 9)
 
     # Testing the merge_response method
+    def test_lte_not_supported(self) -> None:
+        client = TplinkC3200Router('', '')
+
+        with self.assertRaises(NotImplementedError):
+            client.get_lte_status()
+        with self.assertRaises(NotImplementedError):
+            client.get_lte_serving_cells()
+
     def test_merge_response(self) -> None:
         response = '''[1,1,0,0,0,0]0
 X_TP_MACAddress=mac1

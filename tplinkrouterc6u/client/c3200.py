@@ -10,6 +10,7 @@ from tplinkrouterc6u.client.mr200 import TPLinkMR200Client
 from tplinkrouterc6u.common.package_enum import VPN
 from tplinkrouterc6u.common.dataclass import (
     LTEStatus,
+    ServingCell,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError
 from tplinkrouterc6u.common.package_enum import Connection
@@ -87,6 +88,9 @@ class TplinkC3200Router(TPLinkMR200Client):
 
     def get_lte_status(self) -> LTEStatus:
         raise NotImplementedError(f'{self.ROUTER_NAME} does not support get_lte_status')
+
+    def get_lte_serving_cells(self) -> list[ServingCell]:
+        raise NotImplementedError(f'{self.ROUTER_NAME} does not support get_lte_serving_cells')
 
     def _get_params(self, retry=False) -> None:
         raise NotImplementedError(f'{self.ROUTER_NAME} does not support _get_params')
