@@ -3,6 +3,8 @@ from json import loads, dumps
 from datetime import timedelta, datetime
 from typing import List
 from logging import Logger
+from macaddress import EUI48
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 from tplinkrouterc6u.common.package_enum import Connection, VPN
 from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac, get_value
 from tplinkrouterc6u.common.dataclass import (
@@ -117,8 +119,9 @@ class TPLinkEXClient(TPLinkMRClientBase):
         self._ui_page_access_quirk = False
         # EasyMesh association tables (VX231v); latch off when the OIDs are missing (e.g. EX920)
         self._easymesh_assoc_support = True
-        # Per-client metrics (signal, packets, rates, ...) come from extra objects that are
-        # queried without an attribute filter; each source latches off after the first failure.
+        # Per-client metrics (signal, packets, rates, wired online time) come from extra
+        # objects queried without an attribute filter. A source latches off when the reply
+        # has no data block or raises unexpectedly. Timeout / ClientError are retried next poll.
         self._client_wifi_stats_support = True
         self._client_wifi_rates_support = True
         self._client_eth_stats_support = True
@@ -279,11 +282,18 @@ class TPLinkEXClient(TPLinkMRClientBase):
         return None
 
     def _get_easymesh_devices(self) -> dict:
+        devices, _, _, _ = self._load_easymesh_clients()
+        return devices
+
+    def _load_easymesh_clients(self) -> tuple[dict, list | None, list | None, bool]:
         # Clients as listed by the EasyMesh controller's Network Map: Wi-Fi stations and wired hosts.
         # Probe once; latch off on error or success-without-data so EX920-style firmwares do not
         # re-hit missing OIDs on every empty host-table poll. Empty lists [] stay supported.
+        # Row lists are returned so get_status() can fill per-client metrics without a second act.
+        # None means that act had no data block. The last flag is False when this call did not
+        # fetch the tables.
         if not self._easymesh_assoc_support:
-            return {}
+            return {}, None, None, False
         try:
             _, values = self.req_act([
                 self.ActItem(self.ActItem.GL, 'DEV2_WIFI_APDEV_ASSOCDEV'),
@@ -291,16 +301,19 @@ class TPLinkEXClient(TPLinkMRClientBase):
             ])
         except Exception:
             self._easymesh_assoc_support = False
-            return {}
+            return {}, None, None, False
 
         assoc = values[0] if values else None
         eth = values[1] if values and len(values) > 1 else None
         if assoc is None and eth is None:
             self._easymesh_assoc_support = False
-            return {}
+            return {}, None, None, False
+
+        assoc_rows = None if self._act_data_missing(assoc) else self._to_list(assoc)
+        eth_rows = None if self._act_data_missing(eth) else self._to_list(eth)
 
         devices = {}
-        for val in self._to_list(assoc):
+        for val in assoc_rows or []:
             if int(val.get('active', '0') or '0') == 0 or not val.get('MACAddress'):
                 continue
             stack = val.get('stack', '').split(',')
@@ -314,7 +327,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
                                                 get_mac(val['MACAddress']),
                                                 get_ip(val.get('X_TP_IPAddress') or '0.0.0.0'),
                                                 val.get('X_TP_HostName', ''))
-        for val in self._to_list(eth):
+        for val in eth_rows or []:
             if int(val.get('active', '0') or '0') == 0 or not val.get('MACAddress'):
                 continue
             devices[val['MACAddress']] = Device(Connection.WIRED,
@@ -322,7 +335,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
                                                 get_ip(val.get('IPAddress') or '0.0.0.0'),
                                                 val.get('X_TP_HostName', ''))
 
-        return devices
+        return devices, assoc_rows, eth_rows, True
 
     def get_status(self) -> Status:
         status = Status()
@@ -500,8 +513,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # Some EasyMesh controller firmwares (e.g. VX231v 231.0.25) stop filling DEV2_HOST_ENTRY while
         # the web UI keeps listing clients from the EasyMesh association tables. Only consulted when
         # the host table is empty, so routers with a populated host table are unaffected.
+        assoc_rows = None
+        eth_rows = None
+        reuse_assoc = False
         if not devices:
-            devices = self._get_easymesh_devices()
+            devices, assoc_rows, eth_rows, reuse_assoc = self._load_easymesh_clients()
 
         for device in devices.values():
             conn = device.type
@@ -529,7 +545,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
         if len(values) > 5 and values[5]:
             status.cpu_usage = int(values[5]['CPUUsage']) / 100
 
-        self._fill_client_metrics(devices)
+        self._fill_client_metrics(devices, assoc_rows, eth_rows, reuse_assoc=reuse_assoc)
 
         status.devices = list(devices.values())
         status.clients_total = (
@@ -550,22 +566,70 @@ class TPLinkEXClient(TPLinkMRClientBase):
 
     @staticmethod
     def _seconds_since(iso_text) -> float | None:
+        if not isinstance(iso_text, str):
+            return None
+        text = iso_text.strip()
+        # datetime.fromisoformat accepts "Z" only on Python 3.11+.
+        if text.endswith('Z'):
+            text = text[:-1] + '+00:00'
         try:
-            then = datetime.fromisoformat(iso_text)
+            then = datetime.fromisoformat(text)
             return max(0.0, (datetime.now(then.tzinfo) - then).total_seconds())
         except (TypeError, ValueError):
             return None
 
+    @staticmethod
+    def _client_mac_key(mac) -> str | None:
+        if mac is None:
+            return None
+        text = str(mac).strip()
+        if not text:
+            return None
+        try:
+            return str(EUI48(text))
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _metric_row_active(item) -> bool:
+        # WIFI_CLIENT rows often omit active; association tables use "0" for stale stations.
+        if 'active' not in item:
+            return True
+        try:
+            return int(item.get('active') or '0') != 0
+        except (TypeError, ValueError):
+            return True
+
+    def _assign_metric_int(self, device, attr: str, raw, prefer_max: bool = False) -> None:
+        parsed = self._metric_int(raw)
+        if parsed is None:
+            return
+        if prefer_max:
+            current = getattr(device, attr)
+            if isinstance(current, int):
+                parsed = max(current, parsed)
+        setattr(device, attr, parsed)
+
+    def _metric_device(self, by_mac: dict, item: dict):
+        if not self._metric_row_active(item):
+            return None
+        return by_mac.get(self._client_mac_key(item.get('MACAddress')))
+
     def _probe_client_list(self, flag: str, oid: str) -> list:
         """Optional probe of one object used only for per-client metrics.
 
-        Switched off (until restart) only on an exception or a reply without a data block.
-        An empty list is a valid answer (no such clients right now) and keeps the probe on.
+        Latches off (until restart) on an unexpected exception or a reply without a data
+        block. A timeout, connection error or ClientError stays enabled and is retried on
+        the next poll. An empty list is a valid answer and keeps the probe on.
         """
         if not getattr(self, flag):
             return []
         try:
             _, values = self.req_act([self.ActItem(self.ActItem.GL, oid)])
+        except (Timeout, RequestsConnectionError, ClientError) as e:
+            if self._logger:
+                self._logger.debug('TplinkRouter - EX - %s probe failed, will retry: %s', oid, e)
+            return []
         except Exception as e:
             setattr(self, flag, False)
             if self._logger:
@@ -574,50 +638,77 @@ class TPLinkEXClient(TPLinkMRClientBase):
         data = values[0] if values else None
         if self._act_data_missing(data):
             setattr(self, flag, False)
+            if self._logger:
+                self._logger.debug('TplinkRouter - EX - %s not available: no data', oid)
             return []
         return self._to_list(data)
 
-    def _fill_client_metrics(self, devices: dict) -> None:
-        """Add signal, packets, link rates and online time to the known clients.
+    def _metric_source_rows(self, flag: str, oid: str, reuse: bool, rows: list | None) -> list:
+        if not reuse:
+            return self._probe_client_list(flag, oid)
+        if rows is None:
+            setattr(self, flag, False)
+            if self._logger:
+                self._logger.debug('TplinkRouter - EX - %s not available: no data', oid)
+            return []
+        return rows
 
-        This only enriches devices that were already found through the host table; it never
-        adds devices and never uses the EasyMesh client-list path. Data is matched by MAC.
+    def _apply_wifi_client_stats(self, by_mac: dict, rows: list) -> None:
+        for item in rows:
+            device = self._metric_device(by_mac, item)
+            if device is None:
+                continue
+            self._assign_metric_int(device, 'signal', item.get('signalStrength'))
+            self._assign_metric_int(device, 'packets_sent', item.get('packetsSent'))
+            self._assign_metric_int(device, 'packets_received', item.get('packetsReceived'))
+
+    def _apply_wifi_rates(self, by_mac: dict, rows: list) -> None:
+        # Several active rows (2.4 and 5 GHz) can match one MAC. Keep the higher rate.
+        # A later row with no rate must not clear a value already parsed.
+        for item in rows:
+            device = self._metric_device(by_mac, item)
+            if device is None:
+                continue
+            self._assign_metric_int(device, 'tx_rate', item.get('lastDataDownlinkRate'), prefer_max=True)
+            self._assign_metric_int(device, 'rx_rate', item.get('lastDataUplinkRate'), prefer_max=True)
+
+    def _apply_wired_online_time(self, by_mac: dict, rows: list) -> None:
+        for item in rows:
+            device = self._metric_device(by_mac, item)
+            if device is None:
+                continue
+            online_time = self._seconds_since(item.get('associationTime'))
+            if online_time is None:
+                continue
+            device.online_time = online_time
+
+    def _fill_client_metrics(self, devices: dict, assoc_rows: list | None = None,
+                             eth_rows: list | None = None, reuse_assoc: bool = False) -> None:
+        """Add signal, packets, link rates and online time to clients already collected.
+
+        Devices come from the host table or, when that table is empty, from the EasyMesh
+        fallback. This never adds devices. Rows are matched by MAC. When this poll already
+        read the EasyMesh association tables, those rows are reused instead of a second act.
         """
         if not devices:
             return
         by_mac = {}
         for device in devices.values():
-            by_mac[str(device.macaddr).upper().replace(':', '-')] = device
+            key = self._client_mac_key(device.macaddr)
+            if key:
+                by_mac[key] = device
 
-        def find(item):
-            return by_mac.get(str(item.get('MACAddress', '')).upper().replace(':', '-'))
-
-        # Wi-Fi clients: signal (already in dBm) and packet counters (Wireless > Statistics page)
-        for item in self._probe_client_list('_client_wifi_stats_support', 'DEV2_ADT_WIFI_CLIENT'):
-            device = find(item)
-            if device is None:
-                continue
-            device.signal = self._metric_int(item.get('signalStrength'))
-            device.packets_sent = self._metric_int(item.get('packetsSent'))
-            device.packets_received = self._metric_int(item.get('packetsReceived'))
-
-        # Wi-Fi clients: link rates in kbit/s (router TX = to the client). associationTime is not
-        # used: it is not stable for Wi-Fi clients.
-        for item in self._probe_client_list('_client_wifi_rates_support', 'DEV2_WIFI_APDEV_ASSOCDEV'):
-            device = find(item)
-            if device is None:
-                continue
-            device.tx_rate = self._metric_int(item.get('lastDataDownlinkRate'))
-            device.rx_rate = self._metric_int(item.get('lastDataUplinkRate'))
-
-        # Wired clients. Packet/byte counters and downSpeed/upSpeed are NOT mapped: on HX510 they
-        # are shared (nearly identical for most clients, and they move together), so they are
-        # not per-client values.
-        for item in self._probe_client_list('_client_eth_stats_support', 'DEV2_WIFI_APDEV_ETHASSOCDEV'):
-            device = find(item)
-            if device is None:
-                continue
-            device.online_time = self._seconds_since(item.get('associationTime'))
+        # Wi-Fi clients: signal (already in dBm) and packet counters (Wireless > Statistics).
+        self._apply_wifi_client_stats(by_mac, self._probe_client_list(
+            '_client_wifi_stats_support', 'DEV2_ADT_WIFI_CLIENT'))
+        # Link rates in kbit/s (router TX = downlink toward the client). associationTime is
+        # not used for Wi-Fi: it is not stable for those clients.
+        self._apply_wifi_rates(by_mac, self._metric_source_rows(
+            '_client_wifi_rates_support', 'DEV2_WIFI_APDEV_ASSOCDEV', reuse_assoc, assoc_rows))
+        # Wired clients. Packet/byte counters and downSpeed/upSpeed are not mapped: on HX510
+        # they are shared (nearly identical for most clients, and they move together).
+        self._apply_wired_online_time(by_mac, self._metric_source_rows(
+            '_client_eth_stats_support', 'DEV2_WIFI_APDEV_ETHASSOCDEV', reuse_assoc, eth_rows))
 
     def get_ipv4_reservations(self) -> [IPv4Reservation]:
         acts = [

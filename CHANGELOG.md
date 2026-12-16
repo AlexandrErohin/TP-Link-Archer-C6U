@@ -1,5 +1,11 @@
 # Changelog
 
+## [UNRELEASED]
+
+### Added
+
+- **EX:** `get_status()` fills per-client metrics when the firmware has the objects (HX510 v2.0): Wi-Fi `signal` (dBm) and `packets_sent` / `packets_received` from `DEV2_ADT_WIFI_CLIENT`; `tx_rate` / `rx_rate` in kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV` (`lastDataDownlinkRate` is the router transmit toward the client); wired `online_time` from `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wired packet and speed counters stay unset (on HX510 they are shared across clients). Wi-Fi `associationTime` is not used. The probe never adds devices. Each source latches off when the reply has no data block; a timeout or `ClientError` is retried on the next poll, and an empty list stays enabled. Inactive rows are ignored, and a later row does not clear a value already parsed. On the EasyMesh fallback the association tables already read in that poll are reused. ([#300](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/300)).
+
 ## [5.46.0] - 2026-12-14
 
 ### Added
