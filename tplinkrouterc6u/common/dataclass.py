@@ -701,6 +701,18 @@ class RepeaterStatus:
     ``mesh_enable`` and ``mesh_sync_status`` are separate on purpose: a node can have
     mesh enabled but not synced. ``mesh_sync_status`` is the raw firmware value.
 
+    ``backhaul_type`` is ``'wireless'`` / ``'wired'`` on firmware that reports the
+    mesh backhaul medium (RE300 / RE315 via ``TplinkRE330Router``); ``None`` elsewhere.
+
+    ``radio_mac_2g`` / ``radio_mac_5g`` and ``channel_2g`` / ``channel_5g`` identify the
+    extender's own radios (RE300 / RE315), not the backhaul - useful to match on-wire
+    fingerprints (1905 AL MACs, BSSIDs) against the unit. ``front_node_ip`` / ``front_node_mac``
+    describe the upstream node when the backhaul is wired; ``None`` on wireless backhaul.
+
+    ``upstream_node_id`` (RE300 / RE315) is the mesh node id of the uplink target as the
+    firmware reports it - with ``ssid_*`` / ``bssid_*`` this identifies the parent node
+    authoritatively, without scan-based inference.
+
     Any other field is ``None`` when the firmware does not report it.
     """
     connection_2g: str | None = None
@@ -719,6 +731,22 @@ class RepeaterStatus:
     tx_rate_5g: int | None = None
     mesh_enable: bool | None = None
     mesh_sync_status: str | None = None
+    backhaul_type: str | None = None
+    # Uplink identity (RE300 / RE315, web UI: Network Map -> router icon):
+    # the upstream AP's SSID/BSSID per band and its mesh node id. This is reported
+    # by the firmware, not inferred - no scan correlation needed.
+    upstream_node_id: int | None = None
+    # Own radio identity (RE300 / RE315): the radio MAC each band broadcasts on,
+    # and the channel it currently uses. Not backhaul fields - they identify the
+    # extender itself, e.g. to match on-wire fingerprints / BSSIDs against it.
+    _radio_mac_2g: EUI48 | None = None
+    _radio_mac_5g: EUI48 | None = None
+    channel_2g: int | None = None
+    channel_5g: int | None = None
+    # Upstream node when the mesh backhaul is wired (EasyMesh frontNodeInfo);
+    # None on wireless backhaul or when unreported.
+    _front_node_ip: IPv4Address | None = None
+    _front_node_mac: EUI48 | None = None
 
     @property
     def connected_2g(self) -> bool:
@@ -743,6 +771,38 @@ class RepeaterStatus:
     @property
     def bssid_5g_macaddress(self) -> EUI48 | None:
         return self._bssid_5g
+
+    @property
+    def radio_mac_2g(self) -> str | None:
+        return str(self._radio_mac_2g) if self._radio_mac_2g is not None else None
+
+    @property
+    def radio_mac_2g_macaddress(self) -> EUI48 | None:
+        return self._radio_mac_2g
+
+    @property
+    def radio_mac_5g(self) -> str | None:
+        return str(self._radio_mac_5g) if self._radio_mac_5g is not None else None
+
+    @property
+    def radio_mac_5g_macaddress(self) -> EUI48 | None:
+        return self._radio_mac_5g
+
+    @property
+    def front_node_ip(self) -> str | None:
+        return str(self._front_node_ip) if self._front_node_ip is not None else None
+
+    @property
+    def front_node_ipaddress(self) -> IPv4Address | None:
+        return self._front_node_ip
+
+    @property
+    def front_node_mac(self) -> str | None:
+        return str(self._front_node_mac) if self._front_node_mac is not None else None
+
+    @property
+    def front_node_macaddress(self) -> EUI48 | None:
+        return self._front_node_mac
 
 
 @dataclass

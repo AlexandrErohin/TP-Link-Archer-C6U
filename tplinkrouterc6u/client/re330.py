@@ -6,12 +6,13 @@ from collections import defaultdict
 import re
 import requests
 from requests import Session
+from macaddress import EUI48
 from tplinkrouterc6u.common.helper import get_ip, get_mac
 from tplinkrouterc6u.common.package_enum import Connection
 from tplinkrouterc6u.common.exception import ClientException
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
 from tplinkrouterc6u.common.dataclass import Firmware, Status, IPv4Status, IPv4Reservation
-from tplinkrouterc6u.common.dataclass import IPv4DHCPLease, Device
+from tplinkrouterc6u.common.dataclass import IPv4DHCPLease, Device, RepeaterStatus
 from tplinkrouterc6u.client_abstract import AbstractRouter
 
 
@@ -301,6 +302,135 @@ class TplinkRE330Router(AbstractRouter):
             mapped_leases.append(lease_to_add)
 
         return mapped_leases
+
+    def get_repeater_status(self) -> RepeaterStatus:
+        """Wireless backhaul of the extender in repeater mode (RE300 / RE315).
+
+        Reads the plain-instruction channel the extender's own web UI uses
+        (``?code=0&asyn=0``): ``wlan emesh get meshEnable`` (mesh enable),
+        ``wlan emesh get status`` (mesh connection and backhaul medium),
+        ``wlan getRootApRssi 2g / 5g`` (upstream AP signal per band) and
+        ``main lan -gwlinkstatus`` (internet reachability).
+
+        Older firmwares (observed RE315 1.0.10 Build 220531) answer the
+        ``wlan emesh`` instructions with an error code; those fields stay ``None``.
+        This firmware does not report the upstream AP's SSID/BSSID, per-band
+        connection state or PHY rates either, so unlike the RE813XE family those
+        stay ``None``. ``rssi_*`` is the raw reading normalized to dBm (the
+        firmware answers a positive magnitude) and is reported whenever the
+        firmware answers one, including while the backhaul is down.
+        """
+        status = RepeaterStatus()
+        mesh_enable = self._read_instruction_dict('wlan emesh get meshEnable') or {}
+        if 'enable' in mesh_enable:
+            status.mesh_enable = mesh_enable['enable'] == '1'
+
+        mesh_status = self._read_instruction_dict('wlan emesh get status') or {}
+        if 'status' in mesh_status:
+            # Raw firmware value: '1' = connected to the EasyMesh controller.
+            status.mesh_sync_status = mesh_status['status']
+        # Backhaul medium: '1' = wireless, '2' = wired.
+        backhaul = mesh_status.get('type')
+        if backhaul == '1':
+            status.backhaul_type = 'wireless'
+        elif backhaul == '2':
+            status.backhaul_type = 'wired'
+
+        status.rssi_2g = self._read_rssi('2g')
+        status.rssi_5g = self._read_rssi('5g')
+
+        gateway = self._read_instruction_int('main lan -gwlinkstatus')
+        if gateway is not None:
+            status.internet_status = 'connected' if gateway == 1 else 'disconnected'
+
+        # Uplink identity (web UI: Network Map -> the connected-router icon, served
+        # from the Host Network model): block 32 carries the bridged (upstream)
+        # SSID/BSSID per band plus the upstream mesh node id, so the uplink target
+        # is authoritative - no scan/RSSI correlation needed.
+        upstream_2g = self._read_block_values('32|1,0,0')
+        upstream_5g = self._read_block_values('32|2,0,0')
+        status.ssid_2g = upstream_2g.get('cBridgedSsid') or None
+        status.ssid_5g = upstream_5g.get('cBridgedSsid') or None
+        if upstream_2g.get('cBridgedBssid'):
+            status._bssid_2g = get_mac(upstream_2g['cBridgedBssid'])
+        if upstream_5g.get('cBridgedBssid'):
+            status._bssid_5g = get_mac(upstream_5g['cBridgedBssid'])
+        status.upstream_node_id = self._to_int(upstream_2g.get('uNodeId') or upstream_5g.get('uNodeId'))
+
+        # Own radio identity: the radio MAC each band broadcasts on and its current
+        # channel - not backhaul fields, they let callers fingerprint this unit
+        # against on-wire captures (1905 AL MACs, scan BSSIDs).
+        status._radio_mac_2g = self._read_radio_mac('2g')
+        status._radio_mac_5g = self._read_radio_mac('5g')
+        status.channel_2g = self._read_instruction_int('wlan channel 2g')
+        status.channel_5g = self._read_instruction_int('wlan channel 5g')
+
+        # Upstream node when the backhaul is wired; wireless answers stay empty/zero.
+        front_node = self._read_instruction_dict('wlan emesh get frontNodeInfo') or {}
+        front_ip = front_node.get('ip')
+        if front_ip and front_ip != '0.0.0.0':
+            status._front_node_ip = get_ip(front_ip)
+        front_mac = front_node.get('mac')
+        if front_mac and front_mac != '00-00-00-00-00-00':
+            status._front_node_mac = get_mac(front_mac)
+        return status
+
+    def _read_radio_mac(self, band: str) -> EUI48 | None:
+        return get_mac(self._read_instruction_value(f'wlan getWirelessMac {band}'))
+
+    def _read_block_values(self, request: str) -> dict[str, str]:
+        """Read one data block into a plain key/value map."""
+        return self._parse_last_values_from_block(self._return_data_block(request).get(request, []))
+
+    def _read_rssi(self, band: str) -> int | None:
+        rssi = self._read_instruction_int(f'wlan getRootApRssi {band}')
+        # The firmware answers a positive magnitude (e.g. '56' for -56 dBm).
+        if rssi is not None and rssi > 0:
+            rssi = -rssi
+        return rssi
+
+    def _read_instruction(self, text: str) -> str | None:
+        """Read one plain-text instruction; ``None`` on a firmware error answer.
+
+        Valid answers carry the usual ``00000\r\n`` status header first; the
+        firmware answers a bare error code (e.g. ``00009``) for instructions it
+        does not implement.
+        """
+        body = (self._post_data(text, code=0, asyn=0) or '').strip()
+        if not body.startswith('00000'):
+            return None
+        return body
+
+    def _read_instruction_dict(self, text: str) -> dict | None:
+        """Read one plain-text instruction into a ``key value`` dict."""
+        body = self._read_instruction(text)
+        if body is None:
+            return None
+        values: dict[str, str] = {}
+        for line in body.splitlines()[1:]:
+            key, _, value = line.partition(' ')
+            if key:
+                values[key] = value.strip()
+        return values
+
+    def _read_instruction_int(self, text: str) -> int | None:
+        """Read one plain-text instruction answered by a bare integer."""
+        return self._to_int(self._read_instruction_value(text))
+
+    def _read_instruction_value(self, text: str) -> str | None:
+        """Read the last value line of one plain-text instruction."""
+        body = self._read_instruction(text)
+        if body is None:
+            return None
+        lines = [line.strip() for line in body.splitlines()[1:] if line.strip()]
+        return lines[-1] if lines else None
+
+    @staticmethod
+    def _to_int(value) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
     def _parse_devices(self, device_data_response: list[str]) -> list[Device]:
         filtered_devices = self._parse_response_to_dict(device_data_response)

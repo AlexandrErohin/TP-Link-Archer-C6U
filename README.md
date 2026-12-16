@@ -286,7 +286,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
 | get_lte_serving_cells | | Get serving cells info for EX series routers | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |
-| get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
+| get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
 | backup_config | | Download router settings backup as bytes (VR1200v only; call `authorize()` first) | bytes |
 | get_port_status | | Per-port link, speed, flow control, LAG and packet counters (TL-SG108E; call `authorize()` first) → [PortStatus](#port_status). Archer C5400X / C1200 and C6U / SG / V1_11 family (e.g. Archer BE230): link, speed and duplex of the Internet port (port 0) and LAN ports → [RouterPortStatus](#router_port_status) | [PortStatus](#port_status) / [RouterPortStatus](#router_port_status) |
@@ -688,6 +688,13 @@ Not all fields are filled by every client:
 | tx_rate_2g / tx_rate_5g | backhaul transmit PHY rate in Mbps (not throughput); `None` unless `connected_*` is `True` | int, None |
 | mesh_enable | is mesh enabled on the extender | bool, None |
 | mesh_sync_status | mesh sync state, raw firmware value. Kept separate from `mesh_enable`: mesh can be enabled but not synced | str, None |
+| backhaul_type | mesh backhaul medium, `wireless` / `wired` (RE300 / RE315 via `TplinkRE330Router`); `None` when unknown | str, None |
+| upstream_node_id | mesh node id of the uplink target as the extender reports it (RE300 / RE315) - with `ssid_*` / `bssid_*` this identifies the parent node authoritatively, no scan inference | int, None |
+| radio_mac_2g / radio_mac_5g | the extender's own radio MAC per band (RE300 / RE315) - for matching on-wire fingerprints (1905 AL MACs, scan BSSIDs) against the unit | str, None |
+| radio_mac_2g_macaddress / radio_mac_5g_macaddress | same as `radio_mac_*` as `macaddress.EUI48` | macaddress.EUI48, None |
+| channel_2g / channel_5g | current channel of the extender's own radio per band (RE300 / RE315) | int, None |
+| front_node_ip / front_node_mac | upstream node IP / MAC when the mesh backhaul is wired (EasyMesh `frontNodeInfo`); `None` on wireless backhaul or when unreported | str, None |
+| front_node_ipaddress / front_node_macaddress | same as `front_node_*` as `IPv4Address` / `macaddress.EUI48` | IPv4Address, EUI48, None |
 
 ### <a id="WifiStatus">WifiStatus</a>
 | Field | Description | Type |
@@ -1077,7 +1084,8 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - RE200 v3.0 (local password; reported working)
 - RE235BE v1.0 (firmware 1.0.16, access point mode, via `TplinkRE235BERouter`)
 - RE305 4.0
-- RE315 1.0
+- RE300 2.0 (firmware 1.0.50 Build 250916, via `TplinkRE330Router`; verified working)
+- RE315 1.0 (firmware 1.0.50 Build 250821 via `TplinkRE330Router`; verified working. Firmware 1.0.10 Build 220531 lacks the `wlan emesh` instructions, `get_repeater_status()` degrades to RSSI/internet-only)
 - RE330 v1
 - RE365 v1.0 (firmware 1.0.4 Build 20200923 Rel. 36382; Wi-Fi clients / firmware / LAN MAC via `TplinkRE365Router`, plaintext local password)
 - RE505X v1.0
