@@ -10,6 +10,7 @@ from tplinkrouterc6u.common.helper import (
 )
 from tplinkrouterc6u.common.encryption import EncryptionWrapperMR, EncryptionWrapperMRGCM, EncryptionWrapperMRECC
 from json import loads as json_loads
+from types import MappingProxyType
 from tplinkrouterc6u.common.package_enum import Connection, VPN
 from tplinkrouterc6u.common.dataclass import (
     Firmware,
@@ -24,6 +25,7 @@ from tplinkrouterc6u.common.dataclass import (
     IPv6Status,
     SMS,
     LTEStatus,
+    ServingCell,
     VPNStatus,
     DSLStatus,
 )
@@ -1227,6 +1229,85 @@ class TPLinkMRClient(TPLinkMRClientBase):
         status.isp_name = values['3']['ispName']
 
         return status
+
+    # LTE_NET_STATUS.rfInfoBand is the modem's "active band" value as defined by QMI NAS
+    # (libqmi QmiNasActiveBand, E-UTRAN entries), not the 3GPP band number: 122 is B3.
+    _LTE_ACTIVE_BANDS = MappingProxyType({
+        120: 1, 121: 2, 122: 3, 123: 4, 124: 5, 125: 6, 126: 7, 127: 8, 128: 9, 129: 10,
+        130: 11, 131: 12, 132: 13, 133: 14, 134: 17, 135: 33, 136: 34, 137: 35, 138: 36,
+        139: 37, 140: 38, 141: 39, 142: 40, 143: 18, 144: 19, 145: 20, 146: 21, 147: 24,
+        148: 25, 149: 41, 150: 42, 151: 43, 152: 23, 153: 26, 154: 32, 155: 125, 156: 126,
+        157: 127, 158: 28, 159: 29, 160: 30, 161: 66, 162: 250, 163: 46, 164: 27, 165: 31,
+        166: 47, 167: 48, 168: 71,
+    })
+    _lte_cell_lock_support = True
+
+    @staticmethod
+    def _lte_optional_int(raw: str | None, base: int = 10) -> int | None:
+        try:
+            return int(raw, base)
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _lte_level(cls, raw: str | None) -> int | None:
+        # these firmwares report 0 for a reading they do not have (e.g. rfInfoRssi on TL-MR110)
+        value = cls._lte_optional_int(raw)
+        return None if value == 0 else value
+
+    def get_lte_serving_cells(self) -> List[ServingCell]:
+        """Serving LTE cell: band, EARFCN, RSRP, RSRQ and RSSI from LTE_NET_STATUS.
+
+        PCI and cell ID come from LTE_CELL_LOCK on firmwares that have a cell lock, and only
+        while the lock is off: with the lock on, that object holds the lock target, which is not
+        necessarily the cell the modem is camped on.
+        """
+        acts = [
+            self.ActItem(self.ActItem.GET, 'WAN_LTE_LINK_CFG', '2,1,0,0,0,0', attrs=['networkType']),
+            self.ActItem(self.ActItem.GET, 'LTE_NET_STATUS', '2,1,0,0,0,0',
+                         attrs=['rfInfoBand', 'rfInfoChannel', 'rfInfoRssi', 'rfInfoRsrp', 'rfInfoRsrq']),
+        ]
+        _, values = self.req_act(acts)
+        link = values.get('0') or {}
+        net = values.get('1') or {}
+
+        band = self._LTE_ACTIVE_BANDS.get(self._lte_optional_int(net.get('rfInfoBand')))
+        arfcn = self._lte_optional_int(net.get('rfInfoChannel'))
+        if self._lte_optional_int(link.get('networkType')) not in (3, 7) or band is None or not arfcn:
+            return []
+
+        cell = ServingCell(
+            network_type=3,
+            band=band,
+            arfcn=arfcn,
+            rsrp=self._lte_level(net.get('rfInfoRsrp')),
+            rsrq=self._lte_level(net.get('rfInfoRsrq')),
+            rssi=self._lte_level(net.get('rfInfoRssi')),
+        )
+        self._fill_lte_cell_identity(cell)
+
+        return [cell]
+
+    def _fill_lte_cell_identity(self, cell: ServingCell) -> None:
+        if not self._lte_cell_lock_support:
+            return
+        try:
+            _, lock = self.req_act([
+                self.ActItem(self.ActItem.GET, 'LTE_CELL_LOCK', '0,0,0,0,0,0',
+                             attrs=['rfInfoCellIDLock', 'rfInfoEARFCN', 'rfInfoPCI', 'rfInfoCellID']),
+            ])
+        except ClientError:
+            lock = None
+        if not isinstance(lock, dict) or 'rfInfoPCI' not in lock:
+            # no cell lock on this firmware: do not ask again
+            self._lte_cell_lock_support = False
+            return
+        if lock.get('rfInfoCellIDLock') == '1' or self._lte_optional_int(lock.get('rfInfoEARFCN')) != cell.arfcn:
+            return
+
+        cell.pci = self._lte_optional_int(lock.get('rfInfoPCI'))
+        # while the lock is off the firmware gives the cell identity in hex, as its status page shows it
+        cell.cell_id = self._lte_optional_int(lock.get('rfInfoCellID'), 16)
 
 
 # Class for MR series routers which supports AES cipher GCM mode

@@ -601,6 +601,9 @@ class ServingCell:
     resource_blocks: int | None = None
     rsrp: int | None = None
     rsrq: int | None = None
+    rssi: int | None = None
+    pci: int | None = None
+    cell_id: int | None = None
 
 
 @dataclass

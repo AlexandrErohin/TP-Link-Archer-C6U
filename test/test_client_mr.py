@@ -17,6 +17,7 @@ from tplinkrouterc6u import (
     ClientException,
     SMS,
     LTEStatus,
+    ServingCell,
     VPNStatus,
     VPN,
     DSLStatus,
@@ -1620,6 +1621,124 @@ ispName=Name
         status = client.get_lte_status()
 
         self.assertIsInstance(status, LTEStatus)
+
+    # LTE_NET_STATUS as sent by TL-MR110 v3 fw 1.7.0 (signal values made up)
+    _NET_STATUS_RESPONSE = '''[2,1,0,0,0,0]0
+networkType={network_type}
+[2,1,0,0,0,0]1
+rfInfoBand={band}
+rfInfoChannel={channel}
+rfInfoRssi=0
+rfInfoRsrp=-98
+rfInfoRsrq=-12
+[error]0
+
+'''
+
+    _CELL_LOCK_RESPONSE = '''[0,0,0,0,0,0]0
+rfInfoCellIDLock={lock}
+rfInfoEARFCN={channel}
+rfInfoPCI=211
+rfInfoCellID=1A2B3C
+[error]0
+
+'''
+
+    def _serving_cell_client(self, network_type='3', band='145', channel='6300', lock='0',
+                             lock_channel=None, cell_lock_response=None):
+        requests = []
+        net_response = self._NET_STATUS_RESPONSE.format(network_type=network_type, band=band, channel=channel)
+        if cell_lock_response is None:
+            cell_lock_response = self._CELL_LOCK_RESPONSE.format(
+                lock=lock, channel=channel if lock_channel is None else lock_channel)
+
+        class TPLinkMRClientTest(TPLinkMRClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                requests.append(data_str)
+                return 200, cell_lock_response if 'LTE_CELL_LOCK' in data_str else net_response
+
+        return TPLinkMRClientTest('', ''), requests
+
+    def test_get_lte_serving_cells(self) -> None:
+        client, requests = self._serving_cell_client()
+
+        cells = client.get_lte_serving_cells()
+
+        self.assertEqual(cells, [ServingCell(
+            network_type=3, band=20, arfcn=6300, rsrp=-98, rsrq=-12, rssi=None, pci=211, cell_id=0x1A2B3C)])
+        self.assertEqual(requests, [
+            '1&1\r\n'
+            '[WAN_LTE_LINK_CFG#2,1,0,0,0,0#0,0,0,0,0,0]0,1\r\nnetworkType\r\n'
+            '[LTE_NET_STATUS#2,1,0,0,0,0#0,0,0,0,0,0]1,5\r\n'
+            'rfInfoBand\r\nrfInfoChannel\r\nrfInfoRssi\r\nrfInfoRsrp\r\nrfInfoRsrq\r\n',
+            '1\r\n'
+            '[LTE_CELL_LOCK#0,0,0,0,0,0#0,0,0,0,0,0]0,4\r\n'
+            'rfInfoCellIDLock\r\nrfInfoEARFCN\r\nrfInfoPCI\r\nrfInfoCellID\r\n',
+        ])
+
+    def test_get_lte_serving_cells_band_from_active_band_value(self) -> None:
+        for raw, band in (('120', 1), ('122', 3), ('126', 7), ('145', 20), ('158', 28), ('149', 41)):
+            with self.subTest(raw=raw):
+                client, _ = self._serving_cell_client(band=raw)
+                self.assertEqual(client.get_lte_serving_cells()[0].band, band)
+
+    def test_get_lte_serving_cells_lte_plus_reports_anchor(self) -> None:
+        client, _ = self._serving_cell_client(network_type='7')
+
+        cells = client.get_lte_serving_cells()
+
+        self.assertEqual(len(cells), 1)
+        self.assertEqual(cells[0].network_type, 3)
+
+    def test_get_lte_serving_cells_not_on_lte(self) -> None:
+        for network_type, band, channel in (('0', '0', '0'), ('2', '87', '3034'), ('3', '-1', '0'),
+                                            ('3', '17', '6300'), ('3', '145', '0')):
+            with self.subTest(network_type=network_type, band=band, channel=channel):
+                client, requests = self._serving_cell_client(network_type=network_type, band=band,
+                                                             channel=channel)
+                self.assertEqual(client.get_lte_serving_cells(), [])
+                self.assertEqual(len(requests), 1)
+
+    def test_get_lte_serving_cells_cell_lock_on(self) -> None:
+        # with the lock on, LTE_CELL_LOCK holds the lock target, not the serving cell
+        client, _ = self._serving_cell_client(lock='1')
+
+        cell = client.get_lte_serving_cells()[0]
+
+        self.assertEqual((cell.band, cell.arfcn, cell.rsrp), (20, 6300, -98))
+        self.assertIsNone(cell.pci)
+        self.assertIsNone(cell.cell_id)
+
+    def test_get_lte_serving_cells_cell_lock_other_channel(self) -> None:
+        client, _ = self._serving_cell_client(lock_channel='1300')
+
+        cell = client.get_lte_serving_cells()[0]
+
+        self.assertIsNone(cell.pci)
+        self.assertIsNone(cell.cell_id)
+
+    def test_get_lte_serving_cells_without_cell_lock(self) -> None:
+        client, requests = self._serving_cell_client(cell_lock_response='[error]9003\n\n')
+
+        first = client.get_lte_serving_cells()
+        second = client.get_lte_serving_cells()
+
+        self.assertEqual(first, second)
+        self.assertEqual((first[0].band, first[0].pci, first[0].cell_id), (20, None, None))
+        # firmware without a cell lock is asked only once
+        self.assertEqual(sum('LTE_CELL_LOCK' in r for r in requests), 1)
+
+    def test_get_lte_serving_cells_cell_lock_http_error(self) -> None:
+        class TPLinkMRClientTest(TPLinkMRClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                if 'LTE_CELL_LOCK' in data_str:
+                    return 500, ''
+                return 200, TestTPLinkMRClient._NET_STATUS_RESPONSE.format(
+                    network_type='3', band='122', channel='1300')
+
+        cells = TPLinkMRClientTest('', '').get_lte_serving_cells()
+
+        self.assertEqual(cells, [ServingCell(network_type=3, band=3, arfcn=1300, rsrp=-98, rsrq=-12)])
 
     def test_get_vpn_status(self) -> None:
         response = '''[0,0,0,0,0,0]0

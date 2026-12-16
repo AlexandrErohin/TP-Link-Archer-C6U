@@ -284,7 +284,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | set_sms_read | sms: [SMS](#sms) | Set sms message read from the first page for LTE routers |   |
 | delete_sms | sms: [SMS](#sms) | Delete sms message from the first page for LTE routers |   |
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
-| get_lte_serving_cells | | Get serving cells info for EX series routers | [[ServingCell]](#serving_cell) |
+| get_lte_serving_cells | | Get serving cells info for EX series routers; for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
@@ -661,6 +661,9 @@ Not all fields are filled by every client:
 | resource_blocks | Number of resource blocks allocated in the NR cell | int |
 | rsrp | dBm | int |
 | rsrq | dBm | int |
+| rssi | dBm (None when the router does not report it) | int, None |
+| pci | physical cell ID | int, None |
+| cell_id | cell identity (ECI: eNodeB ID * 256 + cell number) | int, None |
 
 ### <a id="repeater_status">RepeaterStatus</a>
 | Field | Description | Type |
@@ -1080,6 +1083,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - TL-MR100 (v2.0, v3.0)
 - TL-MR100-Outdoor v1.0
 - TL-MR105
+- TL-MR110 v3.0
 - TL-MR110-Outdoor v1.0
 - TL-MR150 v2
 - TL-MR6400 (v5, v5.3, v7)
