@@ -120,3 +120,35 @@ def test_vpn_status_rejects_non_object_device_row(router):
     router.request = Mock(side_effect=[{'enable': 'on'}, [], ['AA:BB:CC:DD:EE:FF']])
     with pytest.raises(ClientError, match='non-object'):
         router.get_vpn_client_status()
+
+
+@pytest.mark.parametrize('index', [0, 1])
+@pytest.mark.parametrize('form', [{}, {'enabled': None}, {'enabled': ''}, {'enabled': 'unknown'}])
+def test_invalid_vpn_server_flag_is_not_disabled(router, index, form):
+    responses = [{'enabled': 'on'}, {'enabled': 'off'}, [], []]
+    responses[index] = form
+    router.request = Mock(side_effect=responses)
+    with pytest.raises(ClientError, match='enabled'):
+        router.get_vpn_status()
+
+
+@pytest.mark.parametrize('form', [{}, {'enable': None}, {'enable': ''}, {'enable': 'unknown'}])
+def test_unreadable_isolation_status_is_unknown(router, form):
+    router.request = Mock(side_effect=[form, []])
+    assert router.get_device_isolation().enable is None
+
+
+@pytest.mark.parametrize('desired', [True, False])
+@pytest.mark.parametrize('form', [{}, {'enable': None}, {'enable': ''}, {'enable': 'unknown'}])
+def test_isolation_write_requires_valid_readback(router, desired, form):
+    router.request = Mock(side_effect=[{}, form])
+    with pytest.raises(ClientError, match='enable'):
+        router.set_device_isolation(desired)
+    assert router.request.call_count == 2
+
+
+@pytest.mark.parametrize('flag,expected', [(True, True), (False, False), ('true', True), ('false', False)])
+def test_isolation_read_and_verification_agree(router, flag, expected):
+    router.request = Mock(side_effect=[{'enable': flag}, [], {}, {'enable': flag}])
+    assert router.get_device_isolation().enable is expected
+    router.set_device_isolation(expected)
