@@ -3237,7 +3237,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.lan_macaddr, '00-00-00-00-00-00')
         self.assertEqual(result.lan_ipv4_ipaddr, '0.0.0.0')
         self.assertEqual(result.lan_ipv4_netmask, '0.0.0.0')
-        self.assertEqual(result.lan_ipv4_dhcp_enable, False)
+        self.assertIsNone(result.lan_ipv4_dhcp_enable)
         self.assertEqual(result.remote, None)
 
     def test_get_ipv6_status(self) -> None:

@@ -901,7 +901,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         ipv4_status._wan_ipv4_snddns = get_ip(data.get('wan_ipv4_snddns', '0.0.0.0'))
         ipv4_status._lan_macaddr = get_mac(data.get('lan_macaddr', '00:00:00:00:00:00'))
         ipv4_status._lan_ipv4_ipaddr = get_ip(data.get('lan_ipv4_ipaddr', '0.0.0.0'))
-        ipv4_status.lan_ipv4_dhcp_enable = self._str2bool(data.get('lan_ipv4_dhcp_enable', ''))
+        if 'lan_ipv4_dhcp_enable' in data:
+            ipv4_status.lan_ipv4_dhcp_enable = self._status_flag(data, 'lan_ipv4_dhcp_enable')
         ipv4_status._lan_ipv4_netmask = get_ip(data.get('lan_ipv4_netmask', '0.0.0.0'))
         ipv4_status.remote = self._str2bool(data.get('remote', '')) if data.get('remote') else None
 
@@ -1158,14 +1159,24 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             if self._find_mac_row(items, macaddr)[1] is not None:
                 raise ClientException('Router accepted the removal of reservation {} but kept it'.format(macaddr))
 
+    @staticmethod
+    def _status_flag(data: dict, field: str) -> bool:
+        value = str(data.get(field)).lower() if isinstance(data, dict) else ''
+        if value in ('yes', 'true', 'on', '1'):
+            return True
+        if value in ('no', 'false', 'off', '0'):
+            return False
+        raise ClientError('Missing or invalid status field: {}'.format(field))
+
     def get_access_control(self) -> AccessControlStatus:
         """Access Control enable flag and blacklist/whitelist mode."""
         enable = self.request(self._url_access_control_enable, 'operation=read')
         mode = self.request(self._url_access_control_mode, 'operation=read')
-        return AccessControlStatus(
-            enable=enable.get('enable') == 'on',
-            mode='whitelist' if mode.get('access_mode') == 'white' else 'blacklist',
-        )
+        modes = {'white': 'whitelist', 'black': 'blacklist'}
+        value = mode.get('access_mode') if isinstance(mode, dict) else None
+        if not isinstance(value, str) or value not in modes:
+            raise ClientError('Missing or invalid access mode')
+        return AccessControlStatus(self._status_flag(enable, 'enable'), modes[value])
 
     def set_access_control(self, enable: bool | None = None, mode: str | None = None) -> None:
         """Set Access Control enable and/or mode without touching the blacklist.
@@ -1629,7 +1640,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         device_data = self.request(self._url_vpn_client_user_list, 'operation=load')
 
         servers = []
-        for item in server_data:
+        for item in self._as_list(server_data, 'list', 'VPN profiles'):
             try:
                 protocol = VpnClientServerProtocol(item.get('type', ''))
             except ValueError:
@@ -1638,20 +1649,24 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 id=item.get('key', ''),
                 name=item.get('des', ''),
                 protocol=protocol,
-                active=item.get('enable') == 'on',
+                active=self._status_flag(item, 'enable'),
                 status=item.get('status'),
             ))
 
         devices = []
-        for item in (device_data or []):
+        for item in self._as_list(device_data, 'list', 'VPN devices'):
+            try:
+                mac = EUI48(item['mac'])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ClientError('Missing or invalid VPN device MAC') from exc
             devices.append(VpnClientDevice(
-                _macaddr=get_mac(item.get('mac', '00:00:00:00:00:00')),
+                _macaddr=mac,
                 name=item.get('name', ''),
-                enabled=item.get('access') == 'on',
+                enabled=self._status_flag(item, 'access'),
             ))
 
         return VpnClientStatus(
-            enabled=enable_data.get('enable') == 'on',
+            enabled=self._status_flag(enable_data, 'enable'),
             servers=servers,
             devices=devices,
         )
