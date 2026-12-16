@@ -1,9 +1,10 @@
 # Changelog
 
-## [5.47.0] - 2026-12-14
+## [UNRELEASED]
 
 ### Added
 
+- **EX:** `get_status()` fills per-client metrics when the firmware has the objects (HX510 v2.0): Wi-Fi `signal` (dBm) and `packets_sent` / `packets_received` from `DEV2_ADT_WIFI_CLIENT`; `tx_rate` / `rx_rate` in kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV` (`lastDataDownlinkRate` is the router transmit toward the client); wired `online_time` from `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wired packet and speed counters stay unset (on HX510 they are shared across clients). Wi-Fi `associationTime` is not used. The probe never adds devices. Each source latches off when the reply has no data block; a timeout or `ClientError` is retried on the next poll, and an empty list stays enabled. Inactive rows are ignored, and a later row does not clear a value already parsed. On the EasyMesh fallback the association tables already read in that poll are reused. ([#300](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/300)).
 - **C80 / C24 / MR515:** `get_mesh_nodes()` / `get_mesh_clients()` for EasyMesh. The firmware exposes the agent list on its plain-instruction channel (`?code=0&asyn=0`) as `mesh get_dev_list_all`, answered with a JSON payload behind the usual `00000` status header. The router itself is prepended as the `main_router` entry (LAN MAC/IP from the regular data blocks); agents fill `connect_type` (`wired`/`wireless` from `bridge_type`), `signal_level` (bar level), `client_num`, `web_access` (is the agent's own web UI reachable) and percent-decoded names. No `parent_macaddr` in this payload. `get_mesh_clients()` needs no per-AP round trip - the device list carries every agent's clients inline in `mesh_nclient_list`, and `MeshApClients.link_speed_24g/5g` hold the uplink PHY rate in Mbps (the firmware answers Kbps). Returns `[]` when the router runs no mesh (the firmware answers a bare error code).
 
 ## [5.46.0] - 2026-12-14

@@ -353,15 +353,15 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | ipaddr | client ip address | str |
 | ipaddress | client ip address | ipaddress |
 | hostname | client hostname | str |
-| packets_sent | total packets sent | int, None |
-| packets_received | total packets received | int, None |
+| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Wired counters on HX510 are shared across clients and stay unset | int, None |
+| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Wired counters stay unset | int, None |
 | down_speed | download / receive speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `rx_rate`, for compatibility) | int, None |
 | up_speed | upload / transmit speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `tx_rate`, for compatibility) | int, None |
-| tx_rate | transmit rate (Mbps) | int, None |
-| rx_rate | receive rate (Mbps) | int, None |
-| online_time | client online time (seconds) | float, None |
+| tx_rate | transmit rate in Mbps, except EX (`TPLinkEXClient`): kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV.lastDataDownlinkRate` (router transmit toward the client). Wi-Fi clients only. Several active rows for one MAC keep the higher rate | int, None |
+| rx_rate | receive rate in Mbps, except EX: kbit/s from `lastDataUplinkRate` (client toward the router). Wi-Fi clients only. Several active rows keep the higher rate | int, None |
+| online_time | client online time (seconds). EX: wired clients only, seconds since `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wi-Fi association time is not used | float, None |
 | traffic_usage | total traffic usage (bytes) | int, None |
-| signal | Signal strength | int, None |
+| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
 | active | Is active device | bool |
 | ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
@@ -1066,7 +1066,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - EX511 v2.0
 - EX920 v1.0
 - HB810 v2.6
-- HX510 v1.0
+- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`)
 - M8550 v1
 - NE200-Outdoor v1.0
 - NE211-Outdoor v1.0
