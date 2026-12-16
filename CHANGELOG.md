@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **C6U / SG / AX72 / V1_11:** after an indexed Access Control blacklist or IPv4 reservation remove, the remaining readable MAC set is checked so a concurrent list change that deleted the wrong row can no longer look like success. Duplicate MACs (any colon/dash form) refuse the write with `Ambiguous MAC`; empty / unreadable neighbour rows are ignored like `get_blocked_devices`; a non-object table row raises `ClientException`. ([#306](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/306)).
 - **C6U / SG / AX72 / V1_11:** `get_ipv4_status().lan_ipv4_dhcp_enable` stays `None` when the key is absent, empty, null or unrecognized (no longer `False` from a default `''`). Present `on`/`off`/`enable`/`disable` (and the usual yes/true/1 synonyms) parse to bool. Incomplete Access Control enable/mode and incomplete VPN client status (missing required flags, invalid MAC, `None` table, non-object row) raise `ClientError` instead of guessing disabled/blacklist/zero-MAC. VPN get/set accept bare lists and `{"list": [...]}` envelopes; access mode is case-insensitive. ([#305](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/305)).
 
 ### Added

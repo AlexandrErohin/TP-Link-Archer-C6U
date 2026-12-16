@@ -1001,12 +1001,32 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         normalized_mac = str(get_mac(macaddr))
         match = None, None
         for i, item in enumerate(rows):
+            if not isinstance(item, dict):
+                raise ClientException('Router table contains a non-object row')
             mac = item.get('mac')
             if mac and str(get_mac(mac)) == normalized_mac:
                 if match[1] is not None:
                     raise ClientException('Ambiguous MAC in router table')
                 match = i, item
         return match
+
+    @staticmethod
+    def _readable_macs(rows: list) -> set[str]:
+        """Readable MACs from a router table, same filter as ``get_blocked_devices``.
+
+        Skips non-dict rows and empty / unreadable MACs (``00-00-00-00-00-00``
+        after ``get_mac``). Used to detect an unexpected change of the other
+        rows after an indexed remove.
+        """
+        result = set()
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            normalized = str(get_mac(item.get('mac', '')))
+            if normalized == '00-00-00-00-00-00':
+                continue
+            result.add(normalized)
+        return result
 
     @staticmethod
     def _parse_reservation_ip(ipaddr: str) -> str:
@@ -1144,13 +1164,16 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         The list is loaded then removed in two requests; if the reservation
         table changes between them, the wrong row could be targeted.
         With ``verify`` (default) the table is reloaded and ClientException is
-        raised if the reservation is still there.
+        raised if the reservation is still there, or if the set of other
+        readable MACs changed (an indexed remove that hit the wrong row).
+        Ambiguous duplicate MACs refuse the remove before any write.
         """
         items, _ = self._load_ipv4_reservation_rows()
         target_idx, target = self._find_mac_row(items, macaddr)
         if target is None:
             raise ClientException('Reservation not found for MAC: {}'.format(macaddr))
 
+        expected = self._readable_macs(items[:target_idx] + items[target_idx + 1:])
         path = self._url_ipv4_reservations.split('&operation=')[0]
         self.request(path, urlencode({
             'operation': 'remove',
@@ -1162,6 +1185,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             items, _ = self._load_ipv4_reservation_rows()
             if self._find_mac_row(items, macaddr)[1] is not None:
                 raise ClientException('Router accepted the removal of reservation {} but kept it'.format(macaddr))
+            if self._readable_macs(items) != expected:
+                raise ClientException(
+                    'Unexpected reservation table change during removal; inspect remaining entries')
 
     @staticmethod
     def _status_flag(data: dict, field: str, required: bool = True) -> bool | None:
@@ -1301,11 +1327,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         A MAC that is not on the list is left alone. The router removes by list
         index (the web UI sends a random ``key``), so the list is loaded first
-        and reloaded afterwards; ClientException is raised if the row is still there.
-
-        The list is loaded then removed in two requests; if the blacklist changes
-        between them, the wrong row could be targeted. Check all surviving
-        MACs and names and surface any unexpected change without replaying it.
+        and reloaded afterwards; ClientException is raised if the row is still
+        there, if the MAC is ambiguous, or if the set of other readable MACs
+        changed (an indexed remove that hit the wrong row). Empty / unreadable
+        neighbour rows are ignored the same way as ``get_blocked_devices``.
         """
         mac = self._parse_access_control_mac(mac)
         rows, _ = self._load_access_control_black_list()
@@ -1313,10 +1338,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if row is None:
             return
 
-        def entries(items):
-            return sorted((self._parse_access_control_mac(item['mac']), item.get('name') or '') for item in items)
-
-        expected = entries(rows[:index] + rows[index + 1:])
+        expected = self._readable_macs(rows[:index] + rows[index + 1:])
         self.request(self._url_access_control_black_list, urlencode({
             'operation': 'remove',
             'key': row['mac'],
@@ -1326,7 +1348,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         rows, _ = self._load_access_control_black_list()
         if self._find_mac_row(rows, mac)[1] is not None:
             raise ClientException('Router accepted unblocking {} but kept it'.format(mac))
-        if entries(rows) != expected:
+        if self._readable_macs(rows) != expected:
             raise ClientException('Unexpected blacklist change during removal; inspect remaining entries')
 
     def _request_form(self, path: str, operation: str, params: dict | None = None):
