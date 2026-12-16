@@ -997,11 +997,14 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def _find_mac_row(rows: list, macaddr: str) -> tuple[int | None, dict | None]:
         """Find a table row by MAC (DHCP reservation, Access Control blacklist, …)."""
         normalized_mac = str(get_mac(macaddr))
+        match = None, None
         for i, item in enumerate(rows):
             mac = item.get('mac')
             if mac and str(get_mac(mac)) == normalized_mac:
-                return i, item
-        return None, None
+                if match[1] is not None:
+                    raise ClientException('Ambiguous MAC in router table')
+                match = i, item
+        return match
 
     @staticmethod
     def _parse_reservation_ip(ipaddr: str) -> str:
@@ -1264,8 +1267,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         and reloaded afterwards; ClientException is raised if the row is still there.
 
         The list is loaded then removed in two requests; if the blacklist changes
-        between them, the wrong row could be targeted. The post-remove reload
-        catches a failed removal, but not a mis-targeted one.
+        between them, the wrong row could be targeted. Check all surviving
+        MACs and names and surface any unexpected change without replaying it.
         """
         mac = self._parse_access_control_mac(mac)
         rows, _ = self._load_access_control_black_list()
@@ -1273,6 +1276,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if row is None:
             return
 
+        def entries(items):
+            return sorted((self._parse_access_control_mac(item['mac']), item.get('name') or '') for item in items)
+
+        expected = entries(rows[:index] + rows[index + 1:])
         self.request(self._url_access_control_black_list, urlencode({
             'operation': 'remove',
             'key': row['mac'],
@@ -1282,6 +1289,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         rows, _ = self._load_access_control_black_list()
         if self._find_mac_row(rows, mac)[1] is not None:
             raise ClientException('Router accepted unblocking {} but kept it'.format(mac))
+        if entries(rows) != expected:
+            raise ClientException('Unexpected blacklist change during removal; inspect remaining entries')
 
     def _request_form(self, path: str, operation: str, params: dict | None = None):
         """Request a form whose answer may come with or without the success envelope.
