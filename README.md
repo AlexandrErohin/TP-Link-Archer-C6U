@@ -107,15 +107,15 @@ try:
     # Get EasyMesh nodes (empty list when the router runs no mesh)
     try:
         for node in router.get_mesh_nodes():
-            print(f"{node.name:24} {node.model:16} {node.macaddr} {node.ipaddr:16s} "
-                  f"{node.role:16} clients={node.client_num}")
+            print(f"{(node.name or ''):24} {(node.model or ''):16} {node.macaddr} "
+                  f"{(node.ipaddr or ''):16s} {(node.role or ''):16} clients={node.client_num}")
     except NotImplementedError:
         pass
 
     # EasyMesh clients per AP (C6U/SG/C80). Merge onto status.devices by MAC for ap_name / signal
     try:
         for ap in router.get_mesh_clients():
-            print(f"{ap.name:24} {ap.macaddr} clients={len(ap.clients)}")
+            print(f"{(ap.name or ''):24} {ap.macaddr} clients={len(ap.clients)}")
             for client in ap.clients:
                 print(f"  {client.macaddr} {client.hostname} signal={client.signal}")
     except NotImplementedError:
@@ -378,13 +378,14 @@ be another satellite in a multi-hop mesh. The main router reports no uplink; the
 `signal_level` is a firmware-dependent bar level (not dBm): observed as 1–3 on BE and up to 5 on AX.
 
 **EasyMesh (C80).** The firmware answers only its agent list, so the router itself is prepended as
-the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents fill
-`connect_type` (`wired` / `wireless`), `signal_level` (bar level) and `client_num`; names are
-percent-decoded like the web UI shows them. There is **no** `parent_macaddr` in this payload - ask
-an agent with `TplinkRE330Router.get_repeater_status()`, which reports the uplink SSID/BSSID and
-the upstream mesh node id authoritatively. `get_mesh_clients()` carries every agent's clients inline
-in one answer, and `webAccess` lands in `MeshNode.web_access` (whether the agent's own web UI is
-reachable; observed `False` on wired satellite routers).
+the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents use role
+`satellite_router` and fill `connect_type` (`wired` / `wireless`), `signal_level` (bar level) and
+`client_num`; names are percent-decoded like the web UI shows them. There is **no** `parent_macaddr`
+in this payload (multi-hop uplink is not exposed on the controller list). `get_mesh_clients()`
+prepends the same controller AP (clients for that entry stay empty — they are not in this payload)
+and carries every agent's clients inline in one answer; `webAccess` lands in `MeshNode.web_access`
+(whether the agent's own web UI is reachable; observed `False` on wired satellite routers). A bare
+firmware error (no mesh) returns `[]` and latches off further probes; network errors propagate.
 
 **Deco.** Roles are `master` / `slave` (`is_main_router` accepts both vocabularies). Backhaul quality
 is per-band dBm in `signal_2g` / `signal_5g` (plus rx/tx rates); connection state is in
@@ -407,7 +408,7 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | device_type | node type, like - WirelessRouter, RangeExtender | str, None |
 | vendor | node vendor | str, None |
 | location | node location as set in the router UI | str, None |
-| connect_type | uplink type - `wire` or `wireless` | str, None |
+| connect_type | uplink type - `wired` or `wireless` (EasyMesh maps firmware `wire` → `wired`) | str, None |
 | mesh_type | mesh flavour, like - easymesh | str, None |
 | client_num | amount of clients connected to this node | int, None |
 | signal_level | EasyMesh uplink quality as a firmware-dependent bar level (not dBm) | int, None |
@@ -424,8 +425,8 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, or MR/VR cgi `ONEMESH_TOPO`,
-via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`, or
+C80-style inline `mesh_nclient_list` via `get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
 by matching MAC.
 
@@ -436,7 +437,7 @@ by matching MAC.
 | macaddress | AP mac address | macaddress.EUI48, None |
 | macaddr_24g / macaddr_5g / macaddr_6g | AP radio mac addresses when the firmware reports them | str, None |
 | macaddress_24g / macaddress_5g / macaddress_6g | AP radio mac addresses | macaddress.EUI48, None |
-| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed when reported | int, None |
+| link_speed_24g / link_speed_5g / link_speed_6g | Backhaul / radio link speed as the firmware integer (C6U / MR / C80); C80 also reports wired `link_speed_wire`, which is not mapped here | int, None |
 | signal_level_24g / signal_level_5g / signal_level_6g | Per-band signal bar level when reported | int, None |
 | signal_strength_24g / signal_strength_5g / signal_strength_6g | Per-band signal strength when reported | int, None |
 | clients | clients associated with this AP | [[MeshClient]](#MeshClient) |

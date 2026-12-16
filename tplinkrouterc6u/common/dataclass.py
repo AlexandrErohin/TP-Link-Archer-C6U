@@ -145,8 +145,9 @@ class MeshNode:
     points at the node it uplinks through, which may itself be a satellite in a
     multi-hop mesh.
 
-    Families populate different subsets. EasyMesh reports signal as a 1-3 bar
-    level in ``signal_level``; Deco reports the backhaul per band in dBm, in
+    Families populate different subsets. EasyMesh reports signal as a
+    firmware-dependent bar level in ``signal_level`` (observed 1–3 on BE, up to
+    5 on AX and C80); Deco reports the backhaul per band in dBm, in
     ``signal_2g``/``signal_5g``. Backhaul fields are ``None`` on the main
     router, which has no uplink of its own.
 

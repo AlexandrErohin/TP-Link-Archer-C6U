@@ -709,7 +709,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             mesh_node.device_type = item.get('device_type')
             mesh_node.vendor = item.get('vendor')
             mesh_node.location = item.get('location')
-            mesh_node.connect_type = item.get('connect_type')
+            # Firmware may send 'wire'; library vocabulary is 'wired' / 'wireless' (same as C80).
+            connect_type = item.get('connect_type')
+            mesh_node.connect_type = {'wire': 'wired', 'wireless': 'wireless'}.get(
+                connect_type, connect_type)
             mesh_node.mesh_type = item.get('mesh_type')
             mesh_node.client_num = self._mesh_optional_int(item.get('client_num'))
             # The payload key is signal_strength but the value is a firmware-dependent bar

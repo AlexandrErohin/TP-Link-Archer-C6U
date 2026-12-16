@@ -1050,26 +1050,43 @@ class TestTplinkC80RouterSslContext(TestCase):
         build_ctx.assert_called_once_with(True)
         self.assertIs(client._session.verify, sentinel)
 
-    MESH_DEVICE_LIST_RESPONSE = ('00000\r\n[{'
-                                '"name": "Study", "location": "other", "model": "Archer C80", '
-                                '"device_type": "WirelessRouter", "vendor": "TP-Link", '
-                                '"bridge_type": "wire", "signal_strength": 5, '
-                                '"link_speed_24g": 0, "link_speed_5g": 0, "link_speed_wire": 1024000, '
-                                '"mac": "02-00-00-00-10-21", "ip": "192.168.0.2", "status": "connected", '
-                                '"leave_support": true, "webAccess": false, "mesh_nclient_num": 1, '
-                                '"mesh_nclient_list": [{"mac": "00-11-22-33-44-55", "ip": "192.168.0.100", '
-                                '"name": "laptop"}], "mesh_sclient_num": 0, "mesh_sclient_list": []}, {'
-                                '"name": "TV%20Room", "model": "RE300", '
-                                '"device_type": "RangeExtender", "vendor": "TP-Link", '
-                                '"bridge_type": "wireless", "signal_strength": 3, '
-                                '"link_speed_24g": 133120, "link_speed_5g": 718848, '
-                                '"link_speed_wire": 0, "mac": "02-00-00-00-20-31", "ip": "192.168.0.12", '
-                                '"status": "connected", "location": "other", "leave_support": true, '
-                                '"webAccess": true, "mesh_nclient_num": 0, "mesh_nclient_list": [], '
-                                '"mesh_sclient_num": 0, "mesh_sclient_list": []}]')
 
-    def _mesh_client(self):
+MESH_DEVICE_LIST_RESPONSE = (
+    '00000\r\n[{'
+    '"name": "Study", "location": "other", "model": "Archer C80", '
+    '"device_type": "WirelessRouter", "vendor": "TP-Link", '
+    '"bridge_type": "wire", "signal_strength": 5, '
+    '"link_speed_24g": 0, "link_speed_5g": 0, "link_speed_wire": 1024000, '
+    '"mac": "02-00-00-00-10-21", "ip": "192.168.0.2", "status": "connected", '
+    '"leave_support": true, "webAccess": false, "mesh_nclient_num": 1, '
+    '"mesh_nclient_list": [{"mac": "00-11-22-33-44-55", "ip": "192.168.0.100", '
+    '"name": "laptop"}], "mesh_sclient_num": 0, "mesh_sclient_list": []}, {'
+    '"name": "TV%20Room", "model": "RE300", '
+    '"device_type": "RangeExtender", "vendor": "TP-Link", '
+    '"bridge_type": "wireless", "signal_strength": 3, '
+    '"link_speed_24g": 133120, "link_speed_5g": 718848, '
+    '"link_speed_wire": 0, "mac": "02-00-00-00-20-31", "ip": "192.168.0.12", '
+    '"status": "connected", "location": "other", "leave_support": true, '
+    '"webAccess": true, "mesh_nclient_num": 0, "mesh_nclient_list": [], '
+    '"mesh_sclient_num": 0, "mesh_sclient_list": []}]'
+)
+
+
+class TestTplinkC80Mesh(TestCase):
+
+    def _mesh_client(self, response: str = MESH_DEVICE_LIST_RESPONSE):
+        sent = []
+
         class Client(TplinkC80RouterTest):
+            def request(self, code: int, asyn: int, use_token: bool = False, data: str = None):
+                if code == 0 and asyn == 0 and use_token:
+                    if data and 'data=' in data:
+                        sent.append(self._decrypt_data(data.split('data=', 1)[1]))
+                    elif data:
+                        sent.append(data)
+                    return ResponseMock(self.response if self.response else '00000')
+                return super().request(code, asyn, use_token, data)
+
             # get_mesh_nodes() reads the controller's own MAC/IP from these blocks;
             # the mock's single response slot serves the instruction channel.
             def _return_data_block(self, request_text: str):
@@ -1079,12 +1096,13 @@ class TestTplinkC80RouterSslContext(TestCase):
 
         client = Client('', '')
         client.authorize()
-        client.response = self.MESH_DEVICE_LIST_RESPONSE
-        return client
+        client.response = response
+        return client, sent
 
     def test_get_mesh_nodes(self) -> None:
-        client = self._mesh_client()
+        client, sent = self._mesh_client()
         nodes = client.get_mesh_nodes()
+        self.assertEqual(sent, [RouterConstants.MESH_DEVICE_LIST_REQUEST])
         self.assertEqual(len(nodes), 3)
 
         main = nodes[0]
@@ -1099,6 +1117,7 @@ class TestTplinkC80RouterSslContext(TestCase):
 
         wired_satellite = nodes[1]
         self.assertEqual(wired_satellite.name, 'Study')
+        self.assertEqual(wired_satellite.role, 'satellite_router')
         self.assertEqual(wired_satellite.model, 'Archer C80')
         self.assertEqual(wired_satellite.macaddr, '02-00-00-00-10-21')
         self.assertEqual(wired_satellite.ipaddr, '192.168.0.2')
@@ -1113,6 +1132,7 @@ class TestTplinkC80RouterSslContext(TestCase):
 
         extender = nodes[2]
         self.assertEqual(extender.name, 'TV Room')  # percent-decoded
+        self.assertEqual(extender.role, 'satellite_router')
         self.assertEqual(extender.device_type, 'RangeExtender')
         self.assertEqual(extender.connect_type, 'wireless')
         self.assertEqual(extender.signal_level, 3)
@@ -1120,33 +1140,93 @@ class TestTplinkC80RouterSslContext(TestCase):
         self.assertTrue(extender.web_access)
 
     def test_get_mesh_clients(self) -> None:
-        client = self._mesh_client()
+        client, sent = self._mesh_client()
         aps = client.get_mesh_clients()
-        self.assertEqual(len(aps), 2)
+        self.assertEqual(sent, [RouterConstants.MESH_DEVICE_LIST_REQUEST])
+        self.assertEqual(len(aps), 3)
 
-        self.assertEqual(aps[0].name, 'Study')
-        self.assertEqual(aps[0].macaddr, '02-00-00-00-10-21')
-        # Wired satellite: uplink link speed land on the wire fields of its band pair.
-        self.assertEqual(aps[0].link_speed_24g, 0)
-        self.assertEqual(aps[0].link_speed_5g, 0)
-        self.assertEqual(len(aps[0].clients), 1)
-        self.assertEqual(aps[0].clients[0].macaddr, '00-11-22-33-44-55')
-        self.assertEqual(aps[0].clients[0].ipaddr, '192.168.0.100')
-        self.assertEqual(aps[0].clients[0].hostname, 'laptop')
+        # Controller first (same shape as C6U / MR OneMesh); its clients are not in the payload.
+        self.assertEqual(aps[0].name, 'Archer C80')
+        self.assertEqual(aps[0].macaddr, '02-00-00-00-00-01')
+        self.assertEqual(aps[0].clients, [])
 
-        self.assertEqual(aps[1].name, 'TV Room')
-        self.assertEqual(aps[1].macaddr, '02-00-00-00-20-31')
-        self.assertEqual(aps[1].link_speed_24g, 130)  # 133120 / 1024
-        self.assertEqual(aps[1].link_speed_5g, 702)  # 718848 / 1024
-        self.assertEqual(aps[1].clients, [])
+        self.assertEqual(aps[1].name, 'Study')
+        self.assertEqual(aps[1].macaddr, '02-00-00-00-10-21')
+        # Wired satellite: firmware also sends link_speed_wire; MeshApClients has no wired field.
+        self.assertEqual(aps[1].link_speed_24g, 0)
+        self.assertEqual(aps[1].link_speed_5g, 0)
+        self.assertEqual(len(aps[1].clients), 1)
+        self.assertEqual(aps[1].clients[0].macaddr, '00-11-22-33-44-55')
+        self.assertEqual(aps[1].clients[0].ipaddr, '192.168.0.100')
+        self.assertEqual(aps[1].clients[0].hostname, 'laptop')
 
-    def test_get_mesh_nodes_without_mesh(self) -> None:
+        self.assertEqual(aps[2].name, 'TV Room')
+        self.assertEqual(aps[2].macaddr, '02-00-00-00-20-31')
+        # Firmware integer, same field as C6U / MR (not divided to Mbps).
+        self.assertEqual(aps[2].link_speed_24g, 133120)
+        self.assertEqual(aps[2].link_speed_5g, 718848)
+        self.assertEqual(aps[2].clients, [])
+
+    def test_get_mesh_nodes_empty_agent_list_includes_controller(self) -> None:
+        client, sent = self._mesh_client(response='00000\r\n[]')
+        nodes = client.get_mesh_nodes()
+        self.assertEqual(sent, [RouterConstants.MESH_DEVICE_LIST_REQUEST])
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0].role, 'main_router')
+        self.assertTrue(client._easymesh)
+        aps = client.get_mesh_clients()
+        self.assertEqual(len(aps), 1)
+        self.assertEqual(aps[0].macaddr, '02-00-00-00-00-01')
+        self.assertEqual(aps[0].clients, [])
+
+    def test_get_mesh_nodes_invalid_json_returns_empty_without_latch(self) -> None:
+        client, _ = self._mesh_client(response='00000\r\n{not-json')
+        self.assertEqual(client.get_mesh_nodes(), [])
+        self.assertTrue(client._easymesh)
+        self.assertEqual(client.get_mesh_clients(), [])
+        self.assertTrue(client._easymesh)
+
+    def test_get_mesh_nodes_without_mesh_latches(self) -> None:
         # Firmware answers a bare error code when the router runs no mesh.
         client = TplinkC80RouterTest('', '')
         client.authorize()
         client.response = '00002'
         self.assertEqual(client.get_mesh_nodes(), [])
+        self.assertFalse(client._easymesh)
+        # Second poll skips the instruction even if a success body is staged.
+        client.response = MESH_DEVICE_LIST_RESPONSE
+        self.assertEqual(client.get_mesh_nodes(), [])
         self.assertEqual(client.get_mesh_clients(), [])
+
+    def test_get_mesh_nodes_network_error_propagates(self) -> None:
+        class Client(TplinkC80RouterTest):
+            def _send_instruction(self, text: str) -> str | None:
+                raise ClientException('Network error: timed out')
+
+        client = Client('', '')
+        client.authorize()
+        with self.assertRaises(ClientException) as ctx:
+            client.get_mesh_nodes()
+        self.assertTrue(str(ctx.exception).startswith('Network error'))
+        self.assertTrue(client._easymesh)
+        with self.assertRaises(ClientException) as ctx:
+            client.get_mesh_clients()
+        self.assertTrue(str(ctx.exception).startswith('Network error'))
+        self.assertTrue(client._easymesh)
+
+    def test_get_mesh_nodes_keeps_agents_when_controller_fetch_fails(self) -> None:
+        class Client(TplinkC80RouterTest):
+            def _return_data_block(self, request_text: str):
+                raise KeyError('0|1,0,0')
+
+        client = Client('', '')
+        client.authorize()
+        client.response = MESH_DEVICE_LIST_RESPONSE
+        nodes = client.get_mesh_nodes()
+        self.assertEqual(len(nodes), 2)
+        self.assertEqual(nodes[0].role, 'satellite_router')
+        self.assertEqual(nodes[0].name, 'Study')
+        self.assertEqual(nodes[1].name, 'TV Room')
 
 
 if __name__ == '__main__':
