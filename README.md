@@ -683,13 +683,13 @@ Not all fields are filled by every client:
 | ssid_2g / ssid_5g | SSID of the upstream access point | str, None |
 | bssid_2g / bssid_5g | MAC address of the upstream access point radio | str, None |
 | bssid_2g_macaddress / bssid_5g_macaddress | MAC address of the upstream access point radio | macaddress.EUI48, None |
-| rssi_2g / rssi_5g | signal of the upstream access point in dBm; `None` unless `connected_*` is `True` | int, None |
+| rssi_2g / rssi_5g | signal of the upstream access point in dBm; on RE813XE `None` unless `connected_*` is `True`; on RE300 / RE315 reported whenever the firmware answers a non-zero reading (`connection_*` stays `None` on that family) | int, None |
 | rx_rate_2g / rx_rate_5g | backhaul receive PHY rate in Mbps (not throughput); `None` unless `connected_*` is `True` | int, None |
 | tx_rate_2g / tx_rate_5g | backhaul transmit PHY rate in Mbps (not throughput); `None` unless `connected_*` is `True` | int, None |
 | mesh_enable | is mesh enabled on the extender | bool, None |
 | mesh_sync_status | mesh sync state, raw firmware value. Kept separate from `mesh_enable`: mesh can be enabled but not synced | str, None |
 | backhaul_type | mesh backhaul medium, `wireless` / `wired` (RE300 / RE315 via `TplinkRE330Router`); `None` when unknown | str, None |
-| upstream_node_id | mesh node id of the uplink target as the extender reports it (RE300 / RE315) - with `ssid_*` / `bssid_*` this identifies the parent node authoritatively, no scan inference | int, None |
+| upstream_node_id | mesh node id of the uplink target as the extender reports it (RE300 / RE315); not a field on controller `MeshNode` — for wired backhaul join on `front_node_mac`; wireless `bssid_*` may differ from the parent's LAN MAC | int, None |
 | radio_mac_2g / radio_mac_5g | the extender's own radio MAC per band (RE300 / RE315) - for matching on-wire fingerprints (1905 AL MACs, scan BSSIDs) against the unit | str, None |
 | radio_mac_2g_macaddress / radio_mac_5g_macaddress | same as `radio_mac_*` as `macaddress.EUI48` | macaddress.EUI48, None |
 | channel_2g / channel_5g | current channel of the extender's own radio per band (RE300 / RE315) | int, None |

@@ -71,6 +71,10 @@ class TplinkRE330Router(AbstractRouter):
         self._encryption = EncryptionState()
         self._plain_data = False
         self._wifi_request = None
+        # get_repeater_status(): skip wlan emesh after a bare firmware error (old RE315);
+        # skip the whole method when emesh, RSSI and block 32 are all absent (WR844N).
+        self._wlan_emesh = True
+        self._repeater_status = True
         self.host = self.host.rstrip('/')
         # Mandatory Referer header
         self._headers = {
@@ -309,53 +313,87 @@ class TplinkRE330Router(AbstractRouter):
         Reads the plain-instruction channel the extender's own web UI uses
         (``?code=0&asyn=0``): ``wlan emesh get meshEnable`` (mesh enable),
         ``wlan emesh get status`` (mesh connection and backhaul medium),
-        ``wlan getRootApRssi 2g / 5g`` (upstream AP signal per band) and
-        ``main lan -gwlinkstatus`` (internet reachability).
+        ``wlan getRootApRssi 2g / 5g`` (upstream AP signal per band),
+        ``main lan -gwlinkstatus`` (internet reachability), own radio MAC/channel,
+        and Host Network block ``32|N,0,0`` for upstream SSID/BSSID and
+        ``upstream_node_id``. Wired backhaul also fills ``front_node_*`` from
+        ``wlan emesh get frontNodeInfo``.
 
         Older firmwares (observed RE315 1.0.10 Build 220531) answer the
-        ``wlan emesh`` instructions with an error code; those fields stay ``None``.
-        This firmware does not report the upstream AP's SSID/BSSID, per-band
-        connection state or PHY rates either, so unlike the RE813XE family those
-        stay ``None``. ``rssi_*`` is the raw reading normalized to dBm (the
-        firmware answers a positive magnitude) and is reported whenever the
-        firmware answers one, including while the backhaul is down.
+        ``wlan emesh`` instructions with an error code; those fields stay ``None``
+        and later polls skip the emesh group. Per-band ``connection_*`` and PHY
+        rates are not reported on this family (unlike RE813XE). ``rssi_*`` is the
+        raw reading normalized to dBm (the firmware answers a positive magnitude)
+        and is reported whenever the firmware answers a non-zero value, including
+        while the backhaul is down. A firmware with none of these answers (e.g.
+        TL-WR844N) latches the method off after the first empty poll.
         """
-        status = RepeaterStatus()
-        mesh_enable = self._read_instruction_dict('wlan emesh get meshEnable') or {}
-        if 'enable' in mesh_enable:
-            status.mesh_enable = mesh_enable['enable'] == '1'
+        if not self._repeater_status:
+            return RepeaterStatus()
 
-        mesh_status = self._read_instruction_dict('wlan emesh get status') or {}
-        if 'status' in mesh_status:
-            # Raw firmware value: '1' = connected to the EasyMesh controller.
-            status.mesh_sync_status = mesh_status['status']
-        # Backhaul medium: '1' = wireless, '2' = wired.
-        backhaul = mesh_status.get('type')
-        if backhaul == '1':
-            status.backhaul_type = 'wireless'
-        elif backhaul == '2':
-            status.backhaul_type = 'wired'
+        status = RepeaterStatus()
+        got_any = False
+
+        if self._wlan_emesh:
+            mesh_enable = self._read_instruction_dict('wlan emesh get meshEnable')
+            if mesh_enable is None:
+                self._wlan_emesh = False
+            else:
+                if 'enable' in mesh_enable:
+                    status.mesh_enable = mesh_enable['enable'] == '1'
+                    got_any = True
+                mesh_status = self._read_instruction_dict('wlan emesh get status') or {}
+                if 'status' in mesh_status:
+                    # Raw firmware value: '1' = connected to the EasyMesh controller.
+                    status.mesh_sync_status = mesh_status['status']
+                    got_any = True
+                # Backhaul medium: '1' = wireless, '2' = wired.
+                backhaul = mesh_status.get('type')
+                if backhaul == '1':
+                    status.backhaul_type = 'wireless'
+                    got_any = True
+                elif backhaul == '2':
+                    status.backhaul_type = 'wired'
+                    got_any = True
+                # Upstream node when the backhaul is wired; wireless answers stay empty/zero.
+                front_node = self._read_instruction_dict('wlan emesh get frontNodeInfo') or {}
+                front_ip = front_node.get('ip')
+                if front_ip and front_ip != '0.0.0.0':
+                    status._front_node_ip = get_ip(front_ip)
+                    got_any = True
+                front_mac = front_node.get('mac')
+                if front_mac and front_mac != '00-00-00-00-00-00':
+                    status._front_node_mac = get_mac(front_mac)
+                    got_any = True
 
         status.rssi_2g = self._read_rssi('2g')
         status.rssi_5g = self._read_rssi('5g')
+        if status.rssi_2g is not None or status.rssi_5g is not None:
+            got_any = True
 
         gateway = self._read_instruction_int('main lan -gwlinkstatus')
         if gateway is not None:
             status.internet_status = 'connected' if gateway == 1 else 'disconnected'
+            got_any = True
 
         # Uplink identity (web UI: Network Map -> the connected-router icon, served
         # from the Host Network model): block 32 carries the bridged (upstream)
-        # SSID/BSSID per band plus the upstream mesh node id, so the uplink target
-        # is authoritative - no scan/RSSI correlation needed.
-        upstream_2g = self._read_block_values('32|1,0,0')
-        upstream_5g = self._read_block_values('32|2,0,0')
-        status.ssid_2g = upstream_2g.get('cBridgedSsid') or None
-        status.ssid_5g = upstream_5g.get('cBridgedSsid') or None
+        # SSID/BSSID per band plus the upstream mesh node id.
+        request_2g = '32|1,0,0'
+        request_5g = '32|2,0,0'
+        blocks = self._return_data_block('#'.join([request_2g, request_5g]))
+        upstream_2g = self._parse_host_network_block(blocks.get(request_2g, []))
+        upstream_5g = self._parse_host_network_block(blocks.get(request_5g, []))
+        status.ssid_2g = self._unquote_or_none(upstream_2g.get('cBridgedSsid'))
+        status.ssid_5g = self._unquote_or_none(upstream_5g.get('cBridgedSsid'))
         if upstream_2g.get('cBridgedBssid'):
             status._bssid_2g = get_mac(upstream_2g['cBridgedBssid'])
         if upstream_5g.get('cBridgedBssid'):
             status._bssid_5g = get_mac(upstream_5g['cBridgedBssid'])
         status.upstream_node_id = self._to_int(upstream_2g.get('uNodeId') or upstream_5g.get('uNodeId'))
+        if (status.ssid_2g or status.ssid_5g or status._bssid_2g or status._bssid_5g
+                or status.upstream_node_id is not None):
+            got_any = True
 
         # Own radio identity: the radio MAC each band broadcasts on and its current
         # channel - not backhaul fields, they let callers fingerprint this unit
@@ -364,28 +402,49 @@ class TplinkRE330Router(AbstractRouter):
         status._radio_mac_5g = self._read_radio_mac('5g')
         status.channel_2g = self._read_instruction_int('wlan channel 2g')
         status.channel_5g = self._read_instruction_int('wlan channel 5g')
+        if (status._radio_mac_2g or status._radio_mac_5g
+                or status.channel_2g is not None or status.channel_5g is not None):
+            got_any = True
 
-        # Upstream node when the backhaul is wired; wireless answers stay empty/zero.
-        front_node = self._read_instruction_dict('wlan emesh get frontNodeInfo') or {}
-        front_ip = front_node.get('ip')
-        if front_ip and front_ip != '0.0.0.0':
-            status._front_node_ip = get_ip(front_ip)
-        front_mac = front_node.get('mac')
-        if front_mac and front_mac != '00-00-00-00-00-00':
-            status._front_node_mac = get_mac(front_mac)
+        if not got_any:
+            self._repeater_status = False
         return status
 
     def _read_radio_mac(self, band: str) -> EUI48 | None:
-        return get_mac(self._read_instruction_value(f'wlan getWirelessMac {band}'))
+        value = self._read_instruction_value(f'wlan getWirelessMac {band}')
+        if not value or value in ('00-00-00-00-00-00', '00:00:00:00:00:00'):
+            return None
+        return get_mac(value)
 
-    def _read_block_values(self, request: str) -> dict[str, str]:
-        """Read one data block into a plain key/value map."""
-        return self._parse_last_values_from_block(self._return_data_block(request).get(request, []))
+    @staticmethod
+    def _parse_host_network_block(lines: list[str]) -> dict[str, str]:
+        """Parse Host Network block 32 lines; value is everything after the first space.
+
+        ``_parse_last_values_from_block`` splits on the last space and would truncate
+        an SSID that contains spaces (``cBridgedSsid My Home``).
+        """
+        values: dict[str, str] = {}
+        for line in lines:
+            if line == '00000' or line.startswith('id '):
+                continue
+            key, _, value = line.partition(' ')
+            if key:
+                values[key] = value.strip()
+        return values
+
+    @staticmethod
+    def _unquote_or_none(value: str | None) -> str | None:
+        if not value:
+            return None
+        return parse.unquote(value)
 
     def _read_rssi(self, band: str) -> int | None:
         rssi = self._read_instruction_int(f'wlan getRootApRssi {band}')
         # The firmware answers a positive magnitude (e.g. '56' for -56 dBm).
-        if rssi is not None and rssi > 0:
+        # Zero means "no wireless reading" (wired backhaul), not 0 dBm.
+        if rssi is None or rssi == 0:
+            return None
+        if rssi > 0:
             rssi = -rssi
         return rssi
 
@@ -394,7 +453,7 @@ class TplinkRE330Router(AbstractRouter):
 
         Valid answers carry the usual ``00000\r\n`` status header first; the
         firmware answers a bare error code (e.g. ``00009``) for instructions it
-        does not implement.
+        does not implement. Network failures propagate as ``ClientException``.
         """
         body = (self._post_data(text, code=0, asyn=0) or '').strip()
         if not body.startswith('00000'):

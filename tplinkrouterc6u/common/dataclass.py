@@ -693,10 +693,14 @@ class RepeaterStatus:
     ``tx_rate_*`` are PHY link rates in Mbps, not measured throughput. ``bssid_*`` is
     the MAC address of the upstream access point radio on that band.
 
-    RSSI and PHY rates are ``None`` unless that band's connection reads ``connected``,
-    so a dropped backhaul never shows stale values. This includes an unknown state:
-    ``connection_*`` is ``None`` when the firmware does not report it, and
-    ``'disconnected'`` (or another value) when it does.
+    On the RE813XE family, RSSI and PHY rates are ``None`` unless that band's
+    connection reads ``connected``, so a dropped backhaul never shows stale values.
+    This includes an unknown state: ``connection_*`` is ``None`` when the firmware
+    does not report it, and ``'disconnected'`` (or another value) when it does.
+
+    RE300 / RE315 (``TplinkRE330Router``) do not fill ``connection_*`` or PHY rates;
+    they still report ``rssi_*`` whenever the firmware answers a non-zero reading
+    (``0`` means no wireless measurement and stays ``None``).
 
     ``mesh_enable`` and ``mesh_sync_status`` are separate on purpose: a node can have
     mesh enabled but not synced. ``mesh_sync_status`` is the raw firmware value.
@@ -710,8 +714,9 @@ class RepeaterStatus:
     describe the upstream node when the backhaul is wired; ``None`` on wireless backhaul.
 
     ``upstream_node_id`` (RE300 / RE315) is the mesh node id of the uplink target as the
-    firmware reports it - with ``ssid_*`` / ``bssid_*`` this identifies the parent node
-    authoritatively, without scan-based inference.
+    firmware reports it. It does not match a field on ``MeshNode`` from a C80-style
+    controller list; for wired backhaul join on ``front_node_mac``, and for wireless
+    ``bssid_*`` may differ from the parent's LAN MAC.
 
     Any other field is ``None`` when the firmware does not report it.
     """

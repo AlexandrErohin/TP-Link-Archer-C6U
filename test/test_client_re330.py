@@ -365,14 +365,25 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[0].hostname, 'LGwebOSTV')
         self.assertEqual(status.devices[0].ipaddr, '192.168.2.100')
 
-    def _repeater_client(self, responses: dict) -> object:
+    HOST_NETWORK_BLOCKS = (
+        '00000\r\nid 32|1,0,0\r\nuChannel 3\r\nbBridgeEnabled 1\r\n'
+        'cBridgedSsid My%20Home%20WiFi\r\ncBridgedBssid 03-00-00-00-00-11\r\n'
+        'uSecurityType 4\r\nuNodeId 1001\r\nbSupportEasymesh 1\r\n'
+        'id 32|2,0,0\r\nuChannel 153\r\nbBridgeEnabled 1\r\n'
+        'cBridgedSsid My%20Home%20WiFi\r\ncBridgedBssid 03-00-00-00-00-12\r\n'
+        'uSecurityType 4\r\nuNodeId 1001\r\nbSupportEasymesh 1'
+    )
+
+    def _repeater_client(self, responses: dict, calls: list | None = None) -> object:
         class Client(TplinkRE330RouterTest):
             # get_repeater_status() sends each instruction on the code=0 channel;
             # route them by instruction text like the real firmware does.
             responses_dict = responses
 
             def _post_data(self, text: str, code: int = 2, asyn: int = 1) -> str:
-                return self.responses_dict.get(text, '')
+                if calls is not None:
+                    calls.append(text)
+                return self.responses_dict.get(text, '00009')
 
         client = Client('', '')
         client.authorize()
@@ -380,7 +391,7 @@ class TestTPLinkClient(TestCase):
 
     def test_get_repeater_status(self) -> None:
         # Live capture, RE300 2.0 fw 1.0.50 Build 250916 / RE315 1.0 fw 1.0.50:
-        # connected, wireless backhaul.
+        # connected, wireless backhaul. SSID has a space (percent-encoded).
         client = self._repeater_client({
             'wlan emesh get meshEnable': '00000\r\nenable 1',
             'wlan emesh get status': '00000\r\nstatus 1\r\ntype 1',
@@ -392,12 +403,7 @@ class TestTPLinkClient(TestCase):
             'wlan channel 2g': '00000\r\n3',
             'wlan channel 5g': '00000\r\n153',
             'wlan emesh get frontNodeInfo': '00000\r\nip 0.0.0.0\r\nmac 00-00-00-00-00-00',
-            '32|1,0,0': ('00000\r\nid 32|1,0,0\r\nuChannel 3\r\nbBridgeEnabled 1\r\n'
-                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-00-11\r\n'
-                         'uSecurityType 4\r\nuNodeId 1001\r\nbSupportEasymesh 1'),
-            '32|2,0,0': ('00000\r\nid 32|2,0,0\r\nuChannel 153\r\nbBridgeEnabled 1\r\n'
-                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-00-12\r\n'
-                         'uSecurityType 4\r\nuNodeId 1001\r\nbSupportEasymesh 1'),
+            '32|1,0,0#32|2,0,0': self.HOST_NETWORK_BLOCKS,
         })
 
         status = client.get_repeater_status()
@@ -409,8 +415,8 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.rssi_5g, -48)
         self.assertEqual(status.internet_status, 'connected')
         # Uplink identity, as reported by the firmware (web UI: router icon).
-        self.assertEqual(status.ssid_2g, 'example-home')
-        self.assertEqual(status.ssid_5g, 'example-home')
+        self.assertEqual(status.ssid_2g, 'My Home WiFi')
+        self.assertEqual(status.ssid_5g, 'My Home WiFi')
         self.assertEqual(status.bssid_2g, '03-00-00-00-00-11')
         self.assertEqual(status.bssid_5g, '03-00-00-00-00-12')
         self.assertEqual(status.bssid_5g_macaddress, EUI48('03-00-00-00-00-12'))
@@ -428,6 +434,8 @@ class TestTPLinkClient(TestCase):
         self.assertIsNone(status.connection_5g)
         self.assertIsNone(status.rx_rate_2g)
         self.assertIsNone(status.tx_rate_5g)
+        self.assertTrue(client._wlan_emesh)
+        self.assertTrue(client._repeater_status)
 
     def test_get_repeater_status_wired_backhaul(self) -> None:
         client = self._repeater_client({
@@ -441,6 +449,7 @@ class TestTPLinkClient(TestCase):
             'wlan channel 2g': '00000\r\n3',
             'wlan channel 5g': '00000\r\n153',
             'wlan emesh get frontNodeInfo': '00000\r\nip 192.168.0.1\r\nmac 02-00-00-00-00-01',
+            '32|1,0,0#32|2,0,0': '00000\r\nid 32|1,0,0\r\nid 32|2,0,0',
         })
 
         status = client.get_repeater_status()
@@ -450,13 +459,15 @@ class TestTPLinkClient(TestCase):
         # Wired backhaul: the front (upstream) node is reported.
         self.assertEqual(status.front_node_ip, '192.168.0.1')
         self.assertEqual(status.front_node_mac, '02-00-00-00-00-01')
-        # Wireless-only readings are empty.
-        self.assertEqual(status.rssi_2g, 0)
+        # Wireless-only readings are empty (firmware 0 → None, not 0 dBm).
+        self.assertIsNone(status.rssi_2g)
+        self.assertIsNone(status.rssi_5g)
         self.assertEqual(status.internet_status, 'connected')
 
     def test_get_repeater_status_older_firmware(self) -> None:
         # RE315 1.0 fw 1.0.10 Build 220531: 'wlan emesh' instructions answer
         # a bare error code, only the RSSI / gateway / radio instructions exist.
+        calls: list[str] = []
         client = self._repeater_client({
             'wlan getRootApRssi 2g': '00000\r\n62',
             'wlan getRootApRssi 5g': '00000\r\n52',
@@ -465,13 +476,15 @@ class TestTPLinkClient(TestCase):
             'wlan getWirelessMac 5g': '00000\r\n02-00-00-00-20-62',
             'wlan channel 2g': '00000\r\n3',
             'wlan channel 5g': '00000\r\n153',
-            '32|1,0,0': ('00000\r\nid 32|1,0,0\r\nuChannel 0\r\nbBridgeEnabled 1\r\n'
-                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-10-21\r\n'
-                         'uSecurityType 4\r\nuNodeId 1002'),
-            '32|2,0,0': ('00000\r\nid 32|2,0,0\r\nuChannel 0\r\nbBridgeEnabled 1\r\n'
-                         'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-10-22\r\n'
-                         'uSecurityType 4\r\nuNodeId 1002'),
-        })
+            '32|1,0,0#32|2,0,0': (
+                '00000\r\nid 32|1,0,0\r\nuChannel 0\r\nbBridgeEnabled 1\r\n'
+                'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-10-21\r\n'
+                'uSecurityType 4\r\nuNodeId 1002\r\n'
+                'id 32|2,0,0\r\nuChannel 0\r\nbBridgeEnabled 1\r\n'
+                'cBridgedSsid example-home\r\ncBridgedBssid 03-00-00-00-10-22\r\n'
+                'uSecurityType 4\r\nuNodeId 1002'
+            ),
+        }, calls=calls)
 
         status = client.get_repeater_status()
 
@@ -488,6 +501,46 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.upstream_node_id, 1002)
         self.assertEqual(status.bssid_2g, '03-00-00-00-10-21')
         self.assertIsNone(status.front_node_ip)
+        self.assertFalse(client._wlan_emesh)
+        self.assertTrue(client._repeater_status)
+
+        calls.clear()
+        client.get_repeater_status()
+        self.assertTrue(all(not text.startswith('wlan emesh') for text in calls))
+        self.assertTrue(any('getRootApRssi' in text for text in calls))
+
+    def test_get_repeater_status_missing_radio_mac_stays_none(self) -> None:
+        client = self._repeater_client({
+            'wlan emesh get meshEnable': '00000\r\nenable 1',
+            'wlan emesh get status': '00000\r\nstatus 1\r\ntype 1',
+            'wlan getRootApRssi 2g': '00000\r\n40',
+            'wlan getRootApRssi 5g': '00000\r\n40',
+            'main lan -gwlinkstatus': '00000\r\n1',
+            'wlan channel 2g': '00000\r\n1',
+            'wlan channel 5g': '00000\r\n36',
+            'wlan emesh get frontNodeInfo': '00000\r\nip 0.0.0.0\r\nmac 00-00-00-00-00-00',
+            '32|1,0,0#32|2,0,0': '00000\r\nid 32|1,0,0\r\nid 32|2,0,0',
+        })
+
+        status = client.get_repeater_status()
+        self.assertIsNone(status.radio_mac_2g)
+        self.assertIsNone(status.radio_mac_5g)
+
+    def test_get_repeater_status_unsupported_latches(self) -> None:
+        # WR844N / units without repeater instructions: every answer is a bare error.
+        calls: list[str] = []
+        client = self._repeater_client({}, calls=calls)
+
+        status = client.get_repeater_status()
+        self.assertIsNone(status.mesh_enable)
+        self.assertIsNone(status.rssi_2g)
+        self.assertIsNone(status.radio_mac_2g)
+        self.assertFalse(client._wlan_emesh)
+        self.assertFalse(client._repeater_status)
+        first_poll = len(calls)
+
+        client.get_repeater_status()
+        self.assertEqual(len(calls), first_poll)
 
 
 if __name__ == '__main__':
