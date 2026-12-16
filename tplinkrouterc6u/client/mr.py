@@ -1268,6 +1268,9 @@ class TPLinkMRClient(TPLinkMRClientBase):
                          attrs=['rfInfoBand', 'rfInfoChannel', 'rfInfoRssi', 'rfInfoRsrp', 'rfInfoRsrq']),
         ]
         _, values = self.req_act(acts)
+        # two acts → dict keyed '0'/'1'; bare [error] / empty → [] from _merge_response
+        if not isinstance(values, dict):
+            return []
         link = values.get('0') or {}
         net = values.get('1') or {}
 
@@ -1297,9 +1300,14 @@ class TPLinkMRClient(TPLinkMRClientBase):
                              attrs=['rfInfoCellIDLock', 'rfInfoEARFCN', 'rfInfoPCI', 'rfInfoCellID']),
             ])
         except ClientError:
+            # HTTP != 200 (incl. 500): same permanent latch as a missing object
             lock = None
+        # req_act unwraps a single object to the inner dict; a wrapped {'0': {...}} is
+        # still usable — only [] / non-dict / missing rfInfoPCI means no cell lock here
+        if isinstance(lock, dict) and 'rfInfoPCI' not in lock and isinstance(lock.get('0'), dict):
+            lock = lock['0']
         if not isinstance(lock, dict) or 'rfInfoPCI' not in lock:
-            # no cell lock on this firmware: do not ask again
+            # no cell lock on this firmware (or HTTP error): do not ask again
             self._lte_cell_lock_support = False
             return
         if lock.get('rfInfoCellIDLock') == '1' or self._lte_optional_int(lock.get('rfInfoEARFCN')) != cell.arfcn:

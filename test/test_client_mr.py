@@ -1729,16 +1729,31 @@ rfInfoCellID=1A2B3C
         self.assertEqual(sum('LTE_CELL_LOCK' in r for r in requests), 1)
 
     def test_get_lte_serving_cells_cell_lock_http_error(self) -> None:
+        requests = []
+
         class TPLinkMRClientTest(TPLinkMRClient):
             def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                requests.append(data_str)
                 if 'LTE_CELL_LOCK' in data_str:
                     return 500, ''
                 return 200, TestTPLinkMRClient._NET_STATUS_RESPONSE.format(
                     network_type='3', band='122', channel='1300')
 
-        cells = TPLinkMRClientTest('', '').get_lte_serving_cells()
+        client = TPLinkMRClientTest('', '')
+        first = client.get_lte_serving_cells()
+        second = client.get_lte_serving_cells()
 
-        self.assertEqual(cells, [ServingCell(network_type=3, band=3, arfcn=1300, rsrp=-98, rsrq=-12)])
+        self.assertEqual(first, [ServingCell(network_type=3, band=3, arfcn=1300, rsrp=-98, rsrq=-12)])
+        self.assertEqual(first, second)
+        # HTTP 500 latches cell-lock permanently (same as a missing object)
+        self.assertEqual(sum('LTE_CELL_LOCK' in r for r in requests), 1)
+
+    def test_get_lte_serving_cells_empty_act_reply(self) -> None:
+        class TPLinkMRClientTest(TPLinkMRClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
+                return 200, '[error]9003\n\n'
+
+        self.assertEqual(TPLinkMRClientTest('', '').get_lte_serving_cells(), [])
 
     def test_get_vpn_status(self) -> None:
         response = '''[0,0,0,0,0,0]0

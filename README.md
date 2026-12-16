@@ -671,7 +671,7 @@ Not all fields are filled by every client:
 | ri | Rank indicator | int |
 | resource_blocks | Number of resource blocks allocated in the NR cell | int |
 | rsrp | dBm | int |
-| rsrq | dBm | int |
+| rsrq | dB | int |
 | rssi | dBm (None when the router does not report it) | int, None |
 | pci | physical cell ID | int, None |
 | cell_id | cell identity (ECI: eNodeB ID * 256 + cell number) | int, None |

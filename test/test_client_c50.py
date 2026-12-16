@@ -187,6 +187,11 @@ class TestTPLinkC50ClientCrypto(TestCase):
         self.assertNotIn("iv=", sign)
         self.assertIn("h=aabbcc", sign)
 
+    def test_get_lte_serving_cells_not_supported(self):
+        client = TPLinkC50Client("http://192.168.0.1", "password")
+        with self.assertRaises(NotImplementedError):
+            client.get_lte_serving_cells()
+
 
 if __name__ == "__main__":
     main()

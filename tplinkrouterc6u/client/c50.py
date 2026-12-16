@@ -31,6 +31,7 @@ from Crypto.Util.Padding import pad, unpad
 from requests import Session
 
 from tplinkrouterc6u.client.mr import TPLinkMRClient
+from tplinkrouterc6u.common.dataclass import ServingCell
 from tplinkrouterc6u.common.exception import AuthorizeError, ClientException
 
 
@@ -186,6 +187,9 @@ class TPLinkC50Client(TPLinkMRClient):
         self._login_ee = None
         self._login_seq = None
         self._token = None
+
+    def get_lte_serving_cells(self) -> list[ServingCell]:
+        raise NotImplementedError(f'{self.ROUTER_NAME} does not support get_lte_serving_cells')
 
     # ------------------------------------------------------------------
     # Request layer

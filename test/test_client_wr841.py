@@ -206,6 +206,11 @@ class TestTPLinkWR841NGetStatusApMode(TestCase):
         # WAN IP should be None (null-safe fix) rather than raising an error
         self.assertEqual(IPv4Address('0.0.0.0'), status._wan_ipv4_addr)
 
+    def test_get_lte_serving_cells_not_supported(self):
+        client = TPLinkWR841NClient("http://192.168.0.1", "password")
+        with self.assertRaises(NotImplementedError):
+            client.get_lte_serving_cells()
+
 
 if __name__ == "__main__":
     main()
