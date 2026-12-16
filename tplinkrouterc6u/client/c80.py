@@ -1,6 +1,7 @@
 from logging import Logger
 from urllib import parse
 from collections import defaultdict
+import json
 import re
 import requests
 from urllib.parse import urlparse
@@ -12,6 +13,7 @@ from tplinkrouterc6u.common.encryption import EncryptionWrapper
 from tplinkrouterc6u.common.dataclass import Firmware, Status, IPv4Status, IPv6Status, IPv4Reservation
 from tplinkrouterc6u.common.dataclass import (
     IPv4DHCPLease, Device, VPNStatus, BlockedDevice, AccessControlStatus,
+    MeshNode, MeshApClients, MeshClient,
 )
 from macaddress import EUI48
 from tplinkrouterc6u.client_abstract import AbstractRouter
@@ -33,6 +35,10 @@ class RouterConstants:
     # 58: ctrlEnable / isWhiteList; 73: blackList entries (devName, reserved, mac, devType).
     ACCESS_CONTROL_SWITCH_REQUEST = '58|1,0,0'
     ACCESS_CONTROL_BLACKLIST_REQUEST = '73|1,0,0'
+    # EasyMesh agent list (web UI: Advanced > EasyMesh > Satellite Devices grid).
+    # Sent on the plain-instruction channel (?code=0&asyn=0), answered as JSON
+    # behind the usual '00000\r\n' status header, not as id blocks.
+    MESH_DEVICE_LIST_REQUEST = 'mesh get_dev_list_all'
 
     CONNECTION_REQUESTS_MAP = {
             Connection.HOST_2G: HOST_WIFI_2G_REQUEST,
@@ -411,11 +417,12 @@ class TplinkC80Router(AbstractRouter):
                 continue
         return list(result_dict.values())
 
-    def _send_instruction(self, text: str) -> None:
+    def _send_instruction(self, text: str) -> str | None:
         response = self._post_data(text, code=0, asyn=0)
         error_code = (response or '').split('\r\n', 1)[0].strip()
         if error_code != '00000':
             raise ClientException(f'Router rejected "{text}": error {error_code or "empty response"}')
+        return response
 
     def get_ipv4_status(self) -> IPv4Status:
         mac_info_request = "1|1,0,0"
@@ -518,6 +525,149 @@ class TplinkC80Router(AbstractRouter):
         vpn_status.pptpvpn_enable = self._extract_value(data_blocks["22|1,0,0"], "linkType ") == '4'
 
         return vpn_status
+
+    def get_mesh_nodes(self) -> list[MeshNode]:
+        """EasyMesh agents reported by this router (Archer C80 / C24).
+
+        The router answers the ``mesh get_dev_list_all`` instruction with an empty
+        list when no agent has joined, and with an error code when it runs no mesh
+        at all - both map to an empty answer here. The controller itself is not part
+        of the agent list; it is prepended as the ``main_router`` entry so answers
+        stay comparable with the C6U / SG / AX72 family.
+
+        The payload has no parent / uplink MAC, so ``parent_macaddr`` stays ``None``;
+        ask an agent with ``TplinkRE330Router.get_repeater_status()`` when the uplink
+        target matters.
+        """
+        try:
+            device_list = self._mesh_request_json(RouterConstants.MESH_DEVICE_LIST_REQUEST)
+        except ClientException:
+            return []
+        if not isinstance(device_list, list):
+            return []
+        return self._parse_mesh_nodes(device_list)
+
+    def get_mesh_clients(self) -> list[MeshApClients]:
+        """EasyMesh clients grouped by agent AP (Archer C80 / C24).
+
+        Unlike the C6U / SG family, the device list carries every client inline in
+        ``mesh_nclient_list`` per agent, so a single request answers this - no
+        per-AP detail round trip. Empty answer without mesh, like
+        ``get_mesh_nodes()``.
+        """
+        try:
+            device_list = self._mesh_request_json(RouterConstants.MESH_DEVICE_LIST_REQUEST)
+        except ClientException:
+            return []
+        if not isinstance(device_list, list):
+            return []
+        return self._parse_mesh_clients(device_list)
+
+    def _mesh_request_json(self, instruction: str):
+        """Read one mesh instruction and parse the JSON behind its status header.
+
+        Data-block reads answer ``id <n>|...`` blocks; the mesh instructions answer
+        a bare ``00000\r\n`` status header followed by one raw JSON document.
+        """
+        response = self._send_instruction(instruction)
+        lines = response.split('\r\n')
+        if len(lines) < 2:
+            return None
+        return json.loads('\n'.join(lines[1:]))
+
+    def _mesh_controller_node(self) -> MeshNode:
+        """The router's own ``main_router`` entry, prepended to the agent list."""
+        info_request = '0|1,0,0'
+        mac_request = '1|1,0,0'
+        lan_request = '4|1,0,0'
+        blocks = self._return_data_block('#'.join([info_request, mac_request, lan_request]))
+
+        node = MeshNode()
+        node.mesh_type = 'easymesh'
+        node.role = 'main_router'
+        node.status = 'connected'
+        model = self._extract_value(blocks[info_request], 'modelName ')
+        node.model = parse.unquote(model) if model else None
+        hardware = self._extract_value(blocks[info_request], 'hardVer ')
+        node.hardware_version = parse.unquote(hardware) if hardware else None
+        mac = self._extract_value(blocks[mac_request], 'mac 0 ')
+        if mac:
+            node._macaddr = get_mac(mac)
+        ip = self._extract_value(blocks[lan_request], 'ip ')
+        if ip:
+            node._ipaddr = get_ip(ip)
+        return node
+
+    def _parse_mesh_nodes(self, device_list: list) -> list[MeshNode]:
+        mesh_nodes = [self._mesh_controller_node()]
+        for item in device_list:
+            if not isinstance(item, dict):
+                continue
+            node = MeshNode()
+            node.mesh_type = 'easymesh'
+            node._macaddr = get_mac(item['mac']) if item.get('mac') else None
+            node._ipaddr = get_ip(item['ip']) if item.get('ip') else None
+            node.name = parse.unquote(item['name']) if item.get('name') else None
+            node.model = item.get('model')
+            node.device_type = item.get('device_type')
+            node.vendor = item.get('vendor')
+            node.location = item.get('location')
+            node.status = item.get('status')
+            # Firmware vocabulary is bridge_type 'wire' / 'wireless'; the rest of the
+            # library speaks connect_type 'wired' / 'wireless'.
+            bridge_type = item.get('bridge_type')
+            node.connect_type = {'wire': 'wired', 'wireless': 'wireless'}.get(bridge_type, bridge_type)
+            # The payload key is signal_strength but the value is a firmware-dependent
+            # bar level (observed 1..5), so it lands in signal_level like on the C6U;
+            # signal_strength stays reserved for dBm.
+            node.signal_level = self._mesh_optional_int(item.get('signal_strength'))
+            node.client_num = self._mesh_optional_int(item.get('mesh_nclient_num'))
+            # Whether the agent's own web UI is reachable (the C80 web UI uses this to
+            # hide the Manage button; observed False on wired Archer C80 satellites).
+            web_access = item.get('webAccess')
+            node.web_access = None if web_access is None else bool(web_access)
+            mesh_nodes.append(node)
+        return mesh_nodes
+
+    def _parse_mesh_clients(self, device_list: list) -> list[MeshApClients]:
+        aps: list[MeshApClients] = []
+        for item in device_list:
+            if not isinstance(item, dict) or not item.get('mac'):
+                continue
+            ap = MeshApClients()
+            ap.name = parse.unquote(item['name']) if item.get('name') else None
+            ap._macaddr = get_mac(item['mac'])
+            # Link speeds describe the agent's uplink, reported per band in Kbps
+            # (the web UI converts with / 1024); store plain Mbps like the UI shows.
+            ap.link_speed_24g = self._mesh_link_speed(item.get('link_speed_24g'))
+            ap.link_speed_5g = self._mesh_link_speed(item.get('link_speed_5g'))
+            for client_item in item.get('mesh_nclient_list') or []:
+                if not isinstance(client_item, dict) or not client_item.get('mac'):
+                    continue
+                client = MeshClient()
+                client._macaddr = get_mac(client_item['mac'])
+                # Wired agents answer 0.0.0.0 for their own backhaul STA entry.
+                if client_item.get('ip') and client_item['ip'] != '0.0.0.0':
+                    client._ipaddr = get_ip(client_item['ip'])
+                client.hostname = parse.unquote(client_item['name']) if client_item.get('name') else None
+                ap.clients.append(client)
+            aps.append(ap)
+        return aps
+
+    @staticmethod
+    def _mesh_optional_int(value) -> int | None:
+        try:
+            if value is None or (isinstance(value, str) and not value.strip()):
+                return None
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _mesh_link_speed(cls, value) -> int | None:
+        """Agent uplink PHY rate in Mbps from the firmware's Kbps answer."""
+        kbps = cls._mesh_optional_int(value)
+        return None if kbps is None else kbps // 1024
 
     def _parse_devices(self, device_data_response: list[str]) -> list[Device]:
         filtered_devices = self._parse_response_to_dict(device_data_response)
