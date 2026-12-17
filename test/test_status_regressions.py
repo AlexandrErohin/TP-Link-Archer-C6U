@@ -120,3 +120,22 @@ def test_vpn_status_rejects_non_object_device_row(router):
     router.request = Mock(side_effect=[{'enable': 'on'}, [], ['AA:BB:CC:DD:EE:FF']])
     with pytest.raises(ClientError, match='non-object'):
         router.get_vpn_client_status()
+
+
+@pytest.mark.parametrize('openvpn,pptp,expected', [
+    ({}, [{}], (0, 1)),
+    ([{}], {}, (1, 0)),
+    ({'list': [{}, {}]}, [{}], (2, 1)),
+    ([{}], {'list': [{}, {}]}, (1, 2)),
+])
+def test_vpn_client_counts_are_independent(router, openvpn, pptp, expected):
+    router.request = Mock(side_effect=[{'enabled': 'on'}, {'enabled': 'on'}, openvpn, pptp])
+    status = router.get_vpn_status()
+    assert (status.openvpn_clients_total, status.pptpvpn_clients_total) == expected
+
+
+@pytest.mark.parametrize('openvpn,pptp', [({'list': None}, []), ({}, {'list': 'invalid'})])
+def test_vpn_client_counts_reject_malformed_lists(router, openvpn, pptp):
+    router.request = Mock(side_effect=[{'enabled': 'on'}, {'enabled': 'on'}, openvpn, pptp])
+    with pytest.raises(ClientError):
+        router.get_vpn_status()
