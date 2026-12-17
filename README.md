@@ -216,18 +216,18 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
 | update_ipv4_reservation | old_macaddr: str, macaddr: str = None, ipaddr: str = None, comment: str = None, enable: bool = None, verify: bool = True | Edits a reservation in place with the router's own `update` operation (Archer / LuCI clients); unset fields keep their value. With `verify` it checks the change was stored | [IPv4Reservation](#IPv4Reservation) |
-| delete_ipv4_reservation | macaddr: str, verify: bool = True | Deletes an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it checks the row is gone |   |
+| delete_ipv4_reservation | macaddr: str, verify: bool = True | Deletes an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it checks the row is gone and that the other readable MACs did not change; duplicate MACs refuse the remove |   |
 | get_ipv4_port_forwards |   | Gets IPv4 port forwarding (virtual server) rules (Archer / LuCI clients) | [[IPv4PortForward]](#IPv4PortForward) |
 | add_ipv4_port_forward | name: str, external_port: str \| int, internal_port: str \| int, ipaddr: str, protocol: str = 'TCP', enable: bool = True | Adds an IPv4 port forwarding rule; `external_port` accepts a single port or a `start-end` range, `protocol` is TCP/UDP/ALL (Archer / LuCI clients) |   |
 | update_ipv4_port_forward | name: str, new_name: str = None, external_port: str \| int = None, internal_port: str \| int = None, ipaddr: str = None, protocol: str = None, enable: bool = None | Updates an IPv4 port forwarding rule identified by its name (Archer / LuCI clients) |   |
 | delete_ipv4_port_forward | name: str | Deletes an IPv4 port forwarding rule by name (Archer / LuCI clients) |   |
-| get_access_control |   | Access Control enable flag and mode (`blacklist` / `whitelist`) (Archer C80 / C24, C6U / SG family) | [[AccessControlStatus]](#access_control_status) |
+| get_access_control |   | Access Control enable flag and mode (`blacklist` / `whitelist`) (Archer C80 / C24, C6U / SG family). On C6U / SG incomplete or unknown enable/mode raises `ClientError` | [[AccessControlStatus]](#access_control_status) |
 | set_access_control | enable: bool = None, mode: str = None | Turn Access Control on/off and/or set `blacklist` / `whitelist` mode; omit a field to leave it unchanged (Archer C80 / C24, C6U / SG family) |   |
 | get_blocked_devices |   | Devices on the Access Control blacklist (Archer C80 / C24, C6U / SG family); the list is kept even while Access Control is off or in whitelist mode | [[BlockedDevice]](#blocked_device) |
 | block_device | mac: str, name: str = '' | Add a device to the Access Control blacklist only; does not enable Access Control or change mode — use `set_access_control` for that (Archer C80 / C24, C6U / SG family). Already listed MACs are left as they are. On C6U / SG the list is reloaded afterwards and `ClientException` is raised if the router did not store the entry or the list is full |   |
-| unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone, and `ClientException` is raised if the router kept the entry |   |
-| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
-| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards and raises `ClientException` if the value was not stored |   |
+| unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
+| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
+| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
 | set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
@@ -272,9 +272,9 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | set_ewan_connect | enable: bool | Ethernet WAN up/renew (`True`) or down/release (`False`): MR/VR and C6U/LuCI (DHCP WAN only) use DHCP RENEW/RELEASE; C80 uses `wan -linkUp` / `wan -linkDown` |   |
 | authorize |   | authorize for actions |
 | logout |   | logout after all is done |
-| get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount | [VPNStatus](#vpn_status) |
+| get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount. On C6U / SG family, server `enabled` uses the shared status-flag parser; missing/unknown flags raise `ClientError`. Client lists accept bare arrays and `{"list": [...]}` | [VPNStatus](#vpn_status) |
 | set_vpn | vpn: [VPN](#vpn), enable: bool | Turn on/off VPN |   |
-| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices | [VpnClientStatus](#vpn_client_status) |
+| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
 | set_vpn_client | enable: bool | Turn VPN client on or off |   |
 | set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
 | set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address |   |
@@ -547,7 +547,7 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | lan_macaddress | router LAN mac address | macaddress.EUI48, None |
 | lan_ipv4_ipaddr | router LAN IP address | str, None |
 | lan_ipv4_ipaddress | router LAN IP address | ipaddress.IPv4Address, None |
-| lan_ipv4_dhcp_enable | router LAN DHCP enabled | bool |
+| lan_ipv4_dhcp_enable | router LAN DHCP enabled | bool, None |
 | lan_ipv4_netmask | router LAN IP netmask | str, None |
 | lan_ipv4_netmask_address | router LAN IP netmask | ipaddress.IPv4Address, None |
 | remote | router remote | bool, None |
