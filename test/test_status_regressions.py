@@ -121,6 +121,7 @@ def test_vpn_status_rejects_non_object_device_row(router):
     with pytest.raises(ClientError, match='non-object'):
         router.get_vpn_client_status()
 
+
 @pytest.mark.parametrize('index', [0, 1])
 @pytest.mark.parametrize('form', [{}, {'enabled': None}, {'enabled': ''}, {'enabled': 'unknown'}])
 def test_invalid_vpn_server_flag_is_not_disabled(router, index, form):
@@ -129,6 +130,19 @@ def test_invalid_vpn_server_flag_is_not_disabled(router, index, form):
     router.request = Mock(side_effect=responses)
     with pytest.raises(ClientError, match='enabled'):
         router.get_vpn_status()
+
+
+@pytest.mark.parametrize('openvpn,pptp,expected', [
+    ('enable', 'disable', (True, False)),
+    ('ENABLE', 'off', (True, False)),
+    ('on', '0', (True, False)),
+])
+def test_vpn_server_flag_synonyms(router, openvpn, pptp, expected):
+    router.request = Mock(side_effect=[
+        {'enabled': openvpn}, {'enabled': pptp}, [], [],
+    ])
+    status = router.get_vpn_status()
+    assert (status.openvpn_enable, status.pptpvpn_enable) == expected
 
 
 @pytest.mark.parametrize('form', [{}, {'enable': None}, {'enable': ''}, {'enable': 'unknown'}])
@@ -151,6 +165,7 @@ def test_isolation_read_and_verification_agree(router, flag, expected):
     router.request = Mock(side_effect=[{'enable': flag}, [], {}, {'enable': flag}])
     assert router.get_device_isolation().enable is expected
     router.set_device_isolation(expected)
+
 
 @pytest.mark.parametrize('openvpn,pptp,expected', [
     ({}, [{}], (0, 1)),

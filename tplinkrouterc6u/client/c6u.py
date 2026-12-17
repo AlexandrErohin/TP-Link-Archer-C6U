@@ -1402,7 +1402,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         The form takes ``true`` / ``false``: ``enable=on`` is answered with success but
         stored as false (Archer AX55 v2.0). The value is re-read afterwards;
-        ``ClientException`` when the router did not keep it.
+        ``ClientError`` when the readback flag is missing or unreadable, and
+        ``ClientException`` when a valid flag was stored but does not match the request.
         """
         self._request_form(
             self._url_device_isolation_enable, 'write',
