@@ -28,7 +28,7 @@ from tplinkrouterc6u import (
     IsolatedDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientError, UnsupportedForm
+from tplinkrouterc6u.common.exception import ClientError
 
 
 class TestTPLinkClient(TestCase):
@@ -383,7 +383,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[4].packets_sent, 134815)
         self.assertEqual(status.devices[4].packets_received, 2953078)
         self.assertEqual(status.devices[4].active, True)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         for device in status.devices:
             self.assertIsNone(device.ap_name)
 
@@ -505,7 +505,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[3].hostname, '')
         self.assertEqual(status.devices[3].packets_sent, None)
         self.assertEqual(status.devices[3].packets_received, None)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         for device in status.devices:
             self.assertIsNone(device.ap_name)
 
@@ -713,7 +713,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.devices[6].hostname, '')
         self.assertEqual(status.devices[6].packets_sent, 134815)
         self.assertEqual(status.devices[6].packets_received, 2953078)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         for device in status.devices:
             self.assertIsNone(device.ap_name)
 
@@ -811,7 +811,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(sixg.type, Connection.HOST_6G)
         self.assertEqual(sixg.type.get_band(), '6G')
 
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
 
     def test_get_status_skips_mlo_secondary_link_in_statistics(self) -> None:
         """BE450: statistics rows for MLO radio links use a rotating LAA MAC (HA #416)."""
@@ -1038,7 +1038,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(device.online_time, 34990.64)
         self.assertEqual(device.traffic_usage, 19594852347)
         self.assertEqual(device.signal, -60)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         self.assertIsNone(device.ap_name)
 
     def test_get_status_with_game_accelerator_alt_keys(self) -> None:
@@ -1109,7 +1109,7 @@ class TestTPLinkClient(TestCase):
         self.assertTrue(device.active)
         self.assertEqual(device.traffic_usage, 987654321)
         self.assertEqual(device.signal, -55)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         self.assertIsNone(device.ap_name)
 
     def test_get_status_primary_list_inactive_when_smart_network_online_time_zero(self) -> None:
@@ -1208,10 +1208,10 @@ class TestTPLinkClient(TestCase):
                 raise ClientException('unexpected path: {}'.format(path))
 
         client = TPLinkRouterTest('', '')
-        self.assertTrue(client._easymesh)
+        self.assertIsNone(client._easymesh)
         status = client.get_status()
 
-        self.assertTrue(client._easymesh)
+        self.assertIsNone(client._easymesh)
         self.assertFalse(any('easymesh_network' in path for path in requested))
         self.assertEqual(len(status.devices), 1)
         self.assertIsNone(status.devices[0].ap_name)
@@ -1494,7 +1494,7 @@ class TestTPLinkClient(TestCase):
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
-                raise UnsupportedForm()
+                raise ClientException()
 
         client = TPLinkRouterTest('', '')
 
@@ -1521,7 +1521,7 @@ class TestTPLinkClient(TestCase):
 
         self.assertEqual(client.get_mesh_nodes(), [])
         self.assertTrue(client._easymesh)
-        self.assertTrue(client._onemesh)
+        self.assertIsNone(client._onemesh)
         self.assertEqual(calls, [easymesh_device_list_path])
         # Empty EasyMesh must not fall through to OneMesh on later polls either
         self.assertEqual(client.get_mesh_nodes(), [])
@@ -1609,8 +1609,8 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result[1].clients[0].rx_rate, 72)
         self.assertEqual(result[1].clients[0].tx_rate, 14)
 
-    def test_get_mesh_clients_unsupported_details_are_skipped(self) -> None:
-        """An unsupported mesh_sclient_detail must not abort get_mesh_clients or disable EasyMesh."""
+    def test_get_mesh_clients_detail_errors_are_skipped(self) -> None:
+        """A failing mesh_sclient_detail must not abort get_mesh_clients or disable EasyMesh."""
         response_easymesh_list = '''
 {
     "success": true,
@@ -1644,7 +1644,7 @@ class TestTPLinkClient(TestCase):
                 if path.startswith('admin/easymesh_network?form=mesh_sclient_detail'):
                     mac = TestTPLinkClient._easymesh_sclient_mac(path, data)
                     if mac == '24-00-00-00-00-18':
-                        raise UnsupportedForm('detail unsupported')
+                        raise ClientException('detail failed')
                     if mac == '60-00-00-00-00-F5':
                         return loads(response_sclient_ax23)['data']
                 raise ClientException()
@@ -1665,7 +1665,7 @@ class TestTPLinkClient(TestCase):
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
-                raise UnsupportedForm()
+                raise ClientException()
 
         client = TPLinkRouterTest('', '')
         self.assertEqual(client.get_mesh_clients(), [])
@@ -1707,7 +1707,7 @@ class TestTPLinkClient(TestCase):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
                 if path == easymesh_device_list_path:
-                    raise UnsupportedForm('no easymesh')
+                    raise ClientException('no easymesh')
                 if path == onemesh_topology_path:
                     return loads(response_onemesh)['data']
                 raise ClientException()
@@ -1767,7 +1767,7 @@ class TestTPLinkClient(TestCase):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
                 if path == easymesh_device_list_path:
-                    raise UnsupportedForm('no easymesh')
+                    raise ClientException('no easymesh')
                 if path == onemesh_topology_path:
                     return loads(response_onemesh)['data']
                 raise ClientException()
@@ -1802,7 +1802,7 @@ class TestTPLinkClient(TestCase):
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
                 if path == easymesh_device_list_path:
-                    raise UnsupportedForm('no easymesh')
+                    raise ClientException('no easymesh')
                 if path == onemesh_topology_path:
                     return None
                 raise ClientException()
@@ -1881,7 +1881,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.mem_usage, 0.47)
         self.assertEqual(status.cpu_usage, 0.25)
         self.assertEqual(len(status.devices), 0)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
 
     def test_set_wifi(self) -> None:
         check_url = ''
@@ -3333,7 +3333,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.wan_ipv4_addr, '0.0.0.0')
         self.assertEqual(result.wan_ipv4_gateway, '0.0.0.0')
         self.assertEqual(result.lan_macaddr, '06-E6-97-9E-23-F5')
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
 
     def test_get_status_wifi_disabled(self) -> None:
         """Test that get_status gracefully handles when WiFi is disabled and wireless statistics fail."""
@@ -3398,7 +3398,7 @@ class TestTPLinkClient(TestCase):
         # Devices list should only contain wired devices
         self.assertEqual(len(result.devices), 1)
         self.assertEqual(result.devices[0].type, Connection.WIRED)
-        self.assertTrue(client._easymesh)  # get_status no longer probes EasyMesh
+        self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
         self.assertIsNone(result.devices[0].ap_name)
 
     def test_vpn_status(self) -> None:

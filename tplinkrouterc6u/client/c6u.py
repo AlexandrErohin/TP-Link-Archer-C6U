@@ -34,7 +34,7 @@ from tplinkrouterc6u.common.dataclass import (
     IsolatedDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientException, ClientError, UnsupportedForm
+from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from abc import abstractmethod
 
@@ -90,8 +90,6 @@ class TplinkRequest:
                         self._encryption.aes_decrypt(response.text))
                 except Exception:
                     pass
-        if isinstance(data, dict) and data.get('errorcode') == 'no such callback':
-            raise UnsupportedForm('Response with error: no such callback')
         error = ('TplinkRouter - {} - Response with error; Request {} - Response {}'
                  .format(self.__class__.__name__, path, data)) if not error else error
         if self._logger:
@@ -302,8 +300,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._smart_network = True
         self._wan_ipv4_dynamic = True
         self._internet_status = True
-        self._easymesh = True
-        self._onemesh = True
+        # None until the first probe, then True for supported or False to skip.
+        self._easymesh: bool | None = None
+        self._onemesh: bool | None = None
         self._perf_status = True
         self._url_firmware = 'admin/firmware?form=upgrade&operation=read'
         self._url_ipv4_reservations = 'admin/dhcps?form=reservation&operation=load'
@@ -627,29 +626,41 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         return status
 
     def _mesh_topology(self, easy, one):
-        # Only an explicit unsupported callback is stable for this session.
-        if self._easymesh:
+        # Repeated probes of unsupported forms can freeze some routers. After
+        # a successful probe, report errors and let the next scan try again.
+        if self._easymesh is not False:
             try:
                 data = self.request(self._url_easymesh_device_list, 'operation=read')
-            except UnsupportedForm:
+            except SessionExpired:
+                raise
+            except Exception:
+                if self._easymesh:
+                    raise
                 self._easymesh = False
             else:
+                self._easymesh = True
                 return easy(data)
-        if self._onemesh:
+
+        if self._onemesh is not False:
             try:
                 data = self.request(self._url_onemesh_topology, 'operation=read')
-            except UnsupportedForm:
+            except SessionExpired:
+                raise
+            except Exception:
+                if self._onemesh:
+                    raise
                 self._onemesh = False
             else:
+                self._onemesh = True
                 return one(data) if data else []
         return []
 
     def get_mesh_nodes(self) -> list[MeshNode]:
-        """Read EasyMesh or OneMesh nodes. Propagate transient failures."""
+        """Read mesh nodes. A successful empty EasyMesh list skips OneMesh."""
         return self._mesh_topology(self._parse_easymesh_nodes, self._parse_onemesh_nodes)
 
     def get_mesh_clients(self) -> list[MeshApClients]:
-        """Read mesh associations without caching transient failures as missing features."""
+        """Read mesh associations using the same discovery state as get_mesh_nodes."""
         return self._mesh_topology(self._parse_easymesh_clients, self._parse_onemesh_clients)
 
     @staticmethod
@@ -737,7 +748,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 continue
             try:
                 sclient_detail = self._request_easymesh_sclient_detail(ap_mac)
-            except UnsupportedForm:
+            except SessionExpired:
+                raise
+            except Exception:
                 continue
             if not sclient_detail:
                 continue

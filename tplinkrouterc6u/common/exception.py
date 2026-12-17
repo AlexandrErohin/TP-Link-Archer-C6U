@@ -10,5 +10,5 @@ class AuthorizeError(ClientException):
     pass
 
 
-class UnsupportedForm(ClientError):
-    """The router explicitly rejected the form with no such callback."""
+class SessionExpired(ClientError):
+    """The router explicitly reported that the authenticated session expired."""
