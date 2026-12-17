@@ -31,7 +31,7 @@ from binascii import hexlify
 from requests import post
 
 from tplinkrouterc6u.client.c6u import TplinkBaseRouter
-from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 
 # SG_L1_S2 and CE_RED certifications that trigger enhanced encryption
 SG_CERTIFICATIONS = ['SG CLS L1 STAGE2', 'EU CE RED']
@@ -398,6 +398,16 @@ class TplinkRouterSG(TplinkBaseRouter):
         new_path = base if not kept else '{}?{}'.format(base, urlencode(kept))
         return new_path, urlencode(body_params)
 
+    @staticmethod
+    def _check_session_expired(payload: dict) -> None:
+        if not isinstance(payload, dict):
+            return
+        code = payload.get('errorcode')
+        if code is None and isinstance(payload.get('data'), dict):
+            code = payload['data'].get('errorcode')
+        if code == 'timeout':
+            raise SessionExpired('TplinkRouterSG - Session expired')
+
     def _request_plain(self, path: str, data: str,
                        ignore_response: bool = False,
                        ignore_errors: bool = False) -> dict | None:
@@ -425,6 +435,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             return resp.get(self._data_block, resp)
         if ignore_errors:
             return resp
+        self._check_session_expired(resp)
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
                    .format(path, response.text[:200] if response.text else ''))
         if self._logger:
@@ -502,6 +513,7 @@ class TplinkRouterSG(TplinkBaseRouter):
                 self._logger.debug(error)
             raise ClientError(error)
 
+        self._check_session_expired(decrypted)
         error = ('TplinkRouterSG - Response with error; Request {} - Response {}'
                  .format(path, response.text[:200] if response.text else ''))
         if self._logger:
