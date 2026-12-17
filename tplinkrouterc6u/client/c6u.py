@@ -1674,8 +1674,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         status.openvpn_enable = values[0]['enabled'] == 'on'
         status.pptpvpn_enable = values[1]['enabled'] == 'on'
 
-        status.openvpn_clients_total = len(self._as_list(values[2], "list", "OpenVPN clients"))
-        status.pptpvpn_clients_total = len(self._as_list(values[3], "list", "PPTP clients"))
+        status.openvpn_clients_total = len(self._as_list(values[2], 'list', 'OpenVPN clients'))
+        status.pptpvpn_clients_total = len(self._as_list(values[3], 'list', 'PPTP clients'))
 
         return status
 
