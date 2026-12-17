@@ -1374,9 +1374,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         ``{"enable": true}`` without a ``success`` envelope; the list form needs
         ``operation=load`` (``read`` returns ``no such callback``).
         """
-        enable = self._request_form(self._url_device_isolation_enable, 'read') or {}
-        if not isinstance(enable, dict):
-            enable = {}
+        enable = self._request_form(self._url_device_isolation_enable, 'read')
         rows = self._as_list(
             self._request_form(self._url_device_isolation_list, 'load'),
             'list', 'Device Isolation list')
@@ -1395,7 +1393,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 item.get('device_type'),
             ))
         return DeviceIsolationStatus(
-            enable=self._str2bool(enable.get('enable')),
+            enable=self._status_flag(enable, 'enable', required=False),
             devices=devices,
         )
 
@@ -1409,8 +1407,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._request_form(
             self._url_device_isolation_enable, 'write',
             {'enable': 'true' if enable else 'false'})
-        stored = self._request_form(self._url_device_isolation_enable, 'read') or {}
-        if not isinstance(stored, dict) or self._str2bool(stored.get('enable')) != enable:
+        stored = self._request_form(self._url_device_isolation_enable, 'read')
+        if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
 
@@ -1671,8 +1669,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             self.request(self._url_vpnconn_pptpd, "operation=list&vpntype=pptp"),
         ]
 
-        status.openvpn_enable = values[0]['enabled'] == 'on'
-        status.pptpvpn_enable = values[1]['enabled'] == 'on'
+        status.openvpn_enable = self._status_flag(values[0], 'enabled')
+        status.pptpvpn_enable = self._status_flag(values[1], 'enabled')
 
         status.openvpn_clients_total = len(self._as_list(values[2], 'list', 'OpenVPN clients'))
         status.pptpvpn_clients_total = len(self._as_list(values[3], 'list', 'PPTP clients'))
