@@ -121,7 +121,6 @@ def test_vpn_status_rejects_non_object_device_row(router):
     with pytest.raises(ClientError, match='non-object'):
         router.get_vpn_client_status()
 
-
 @pytest.mark.parametrize('index', [0, 1])
 @pytest.mark.parametrize('form', [{}, {'enabled': None}, {'enabled': ''}, {'enabled': 'unknown'}])
 def test_invalid_vpn_server_flag_is_not_disabled(router, index, form):
@@ -152,3 +151,22 @@ def test_isolation_read_and_verification_agree(router, flag, expected):
     router.request = Mock(side_effect=[{'enable': flag}, [], {}, {'enable': flag}])
     assert router.get_device_isolation().enable is expected
     router.set_device_isolation(expected)
+
+@pytest.mark.parametrize('openvpn,pptp,expected', [
+    ({}, [{}], (0, 1)),
+    ([{}], {}, (1, 0)),
+    ({'list': [{}, {}]}, [{}], (2, 1)),
+    ([{}], {'list': [{}, {}]}, (1, 2)),
+    ({'list': [{}]}, {'list': [{}]}, (1, 1)),
+])
+def test_vpn_client_counts_are_independent(router, openvpn, pptp, expected):
+    router.request = Mock(side_effect=[{'enabled': 'on'}, {'enabled': 'on'}, openvpn, pptp])
+    status = router.get_vpn_status()
+    assert (status.openvpn_clients_total, status.pptpvpn_clients_total) == expected
+
+
+@pytest.mark.parametrize('openvpn,pptp', [({'list': None}, []), ({}, {'list': 'invalid'})])
+def test_vpn_client_counts_reject_malformed_lists(router, openvpn, pptp):
+    router.request = Mock(side_effect=[{'enabled': 'on'}, {'enabled': 'on'}, openvpn, pptp])
+    with pytest.raises(ClientError, match='without a list'):
+        router.get_vpn_status()
