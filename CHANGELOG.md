@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED]
+## [5.47.0] - 2026-12-18
 
 ### Fixed
 
