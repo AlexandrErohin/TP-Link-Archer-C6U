@@ -34,6 +34,7 @@ from tplinkrouterc6u.client.cpe210 import TPLinkCPE210Client
 from tplinkrouterc6u.client.sg108e import TPLinkSG108EClient
 from tplinkrouterc6u.client.vr1200v import TplinkVR1200vRouter
 from tplinkrouterc6u.client.re365 import TplinkRE365Router
+from tplinkrouterc6u.client.wa850re import TplinkWA850RERouter
 from tplinkrouterc6u.discovery import DetectionResult
 
 
@@ -180,6 +181,7 @@ class TplinkRouterProvider:
             TplinkC80Router.__name__: TplinkC80Router,
             TplinkWDRRouter.__name__: TplinkWDRRouter,
             TplinkRE330Router.__name__: TplinkRE330Router,
+            TplinkWA850RERouter.__name__: TplinkWA850RERouter,
             TplinkRE365Router.__name__: TplinkRE365Router,
             TplinkDecoE4RRouter.__name__: TplinkDecoE4RRouter,
             TplinkC3200Router.__name__: TplinkC3200Router,
