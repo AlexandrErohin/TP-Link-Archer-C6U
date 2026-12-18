@@ -55,6 +55,7 @@ from tplinkrouterc6u import (
     TPLinkWR841NClient,
     TplinkRE330Router,
     TplinkRE365Router,
+    TplinkWA850RERouter,
     TplinkRE813XERouter,
     TplinkRE235BERouter,
     TplinkPGW2440Router,
@@ -78,6 +79,8 @@ logger = Logger('test')
 # router = TplinkRE813XERouter('http://192.168.0.1', 'WebEncryptedPassword', logger=logger)
 # RE365: local web password (plaintext); reboot / set_wifi / get_ipv4_status are NotImplementedError
 # router = TplinkRE365Router('http://192.168.0.1', 'password', logger=logger)
+# TL-WA850RE: local web password (plaintext); reboot / set_wifi / get_ipv4_status are NotImplementedError
+# router = TplinkWA850RERouter('http://192.168.0.1', 'password', logger=logger)
 # RE235BE: local web password (plaintext); same API as RE813XE over the classic LuCI encryption
 # router = TplinkRE235BERouter('http://192.168.0.1', 'password', logger=logger)
 # PGW2440 (powerline Wi-Fi extender): local web password (plaintext); set_wifi is NotImplementedError.
@@ -94,7 +97,7 @@ try:
 
     # Get status info - returns Status
     status = router.get_status()
-    if not status.guest_2g_enable:  # check if guest 2.4G wifi is disable
+    if status.guest_2g_enable is False:  # guest 2.4G wifi is disabled (None means not supported)
         router.set_wifi(Connection.GUEST_2G, True)  # turn on guest 2.4G wifi
 
     # Get IPv6 status (not implemented on every client → NotImplementedError)
@@ -1112,6 +1115,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - TL-SG108E v6.0
 - TL-WA1201 3.0
 - TL-WA3001 v1.0
+- TL-WA850RE v5.0 (firmware 1.0.0 Build 20181107 Rel. 73626; Wi-Fi clients / firmware / LAN MAC via `TplinkWA850RERouter`, plaintext local password)
 - TL-WR841N v14
 - TL-WR844N v1.0
 - TL-WR3002X v1.0
