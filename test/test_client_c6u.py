@@ -3961,3 +3961,30 @@ class TestIPv4ListEnvelope(TestCase):
         self.assertEqual(len(client.get_ipv4_dhcp_leases()), 1)
         mock_request.return_value = {'dhcp_clients': [lease]}
         self.assertEqual(len(client.get_ipv4_dhcp_leases()), 1)
+
+
+class TestJsonRequestPayload(TestCase):
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_device_update_keeps_blank_fields(self, mock_post: Mock) -> None:
+        """Flat VPN fields must survive JSON transport even when empty."""
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': '',
+             'access': 'on', 'server_des': '', 'server_key': ''},
+        ]}
+        update = Mock()
+        update.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, update]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        body = loads(mock_post.call_args_list[1].kwargs['data'])
+        self.assertEqual(body['operation'], 'update')
+        self.assertEqual(body['access'], 'off')
+        self.assertEqual(body['client_type'], '')
+        self.assertEqual(body['server_des'], '')
+        self.assertEqual(body['server_key'], '')

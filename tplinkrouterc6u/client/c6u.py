@@ -1894,7 +1894,9 @@ class TplinkRouterJson(TplinkBaseRouter):
         # for firmware/dhcp/vpn. Other keys stay in the body if already on the path.
         if isinstance(data, str) and '=' in data:
             try:
-                parsed = dict(parse_qsl(data))
+                # content is like "operation=read&form=..."
+                # Parse to dict; keep explicit blanks so callers can send empty fields.
+                parsed = dict(parse_qsl(data, keep_blank_values=True))
 
                 for key, value in parsed.items():
                     if f'{key}=' not in path:
