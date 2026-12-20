@@ -1815,14 +1815,17 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             None)
         if target is None:
             raise ClientException('Device not found in VPN whitelist: {}'.format(mac))
-        old = dict(target)
-        new = dict(target)
-        new['access'] = 'on' if enable else 'off'
+        # The vpn_user_list update expects flat fields (as sent by the web UI),
+        # not the old/new JSON envelope used by other LuCI forms.
         payload = urlencode({
             'operation': 'update',
             'key': target['mac'],
-            'new': dumps(new),
-            'old': dumps(old),
+            'name': target.get('name', ''),
+            'mac': target['mac'],
+            'access': 'on' if enable else 'off',
+            'client_type': target.get('client_type', ''),
+            'server_des': target.get('server_des', ''),
+            'server_key': target.get('server_key', ''),
         })
         self.request(self._url_vpn_client_user_list, payload)
 

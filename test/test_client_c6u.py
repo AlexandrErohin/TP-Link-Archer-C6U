@@ -3631,7 +3631,10 @@ class TestTPLinkClient(TestCase):
 
     def test_set_vpn_client_device(self) -> None:
         device_list = [
-            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other', 'access': 'on'},
+            {
+                'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other',
+                'access': 'on', 'server_des': 'VPN A', 'server_key': 'key-a',
+            },
             {'mac': '11:22:33:44:55:66', 'name': 'DeviceB', 'client_type': 'other', 'access': 'off'},
         ]
         router_class = self.router_class
@@ -3650,10 +3653,14 @@ class TestTPLinkClient(TestCase):
         parsed = dict(parse_qsl(client.captured_data))
         self.assertEqual(parsed.get('operation'), 'update')
         self.assertEqual(parsed.get('key'), 'AA:BB:CC:DD:EE:FF')  # raw API format
-        new_obj = loads(parsed['new'])
-        old_obj = loads(parsed['old'])
-        self.assertEqual(new_obj['access'], 'off')
-        self.assertEqual(old_obj['access'], 'on')
+        self.assertEqual(parsed.get('name'), 'DeviceA')
+        self.assertEqual(parsed.get('mac'), 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(parsed.get('access'), 'off')
+        self.assertEqual(parsed.get('client_type'), 'other')
+        self.assertEqual(parsed.get('server_des'), 'VPN A')
+        self.assertEqual(parsed.get('server_key'), 'key-a')
+        self.assertNotIn('new', parsed)
+        self.assertNotIn('old', parsed)
 
     def test_set_vpn_client_device_not_found_raises(self) -> None:
         device_list = [
