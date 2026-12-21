@@ -104,7 +104,9 @@ try:
     except NotImplementedError:
         pass
 
-    # Get EasyMesh nodes (empty list when the router runs no mesh)
+    # Get EasyMesh / OneMesh nodes. On C6U-family clients the first failed probe
+    # returns [] and disables that form until a new client; after a successful
+    # scan, later errors (timeout, ClientError, SessionExpired) are raised.
     try:
         for node in router.get_mesh_nodes():
             print(f"{(node.name or ''):24} {(node.model or ''):16} {node.macaddr} "
@@ -207,11 +209,11 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | Function | Args | Description | Return |
 |---|---|---|---|
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
-| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
+| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail skips that AP, while `SessionExpired` is raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -376,6 +378,9 @@ node is a satellite whose `parent_macaddr` points at the node it uplinks through
 be another satellite in a multi-hop mesh. The main router reports no uplink; the bar level /
 `support_reboot` are only sent by newer firmware (seen on BE series, absent on AX series).
 `signal_level` is a firmware-dependent bar level (not dBm): observed as 1–3 on BE and up to 5 on AX.
+On C6U / SG / AX72 / V1_11 / C5400X / C1200 the first failed EasyMesh or OneMesh probe returns `[]`
+and latches that form off until a new client. After a successful probe, later scan errors propagate.
+`request()` raises `SessionExpired` on `errorcode=timeout`; that error does not latch mesh support.
 
 **EasyMesh (C80).** The firmware answers only its agent list, so the router itself is prepended as
 the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents use role

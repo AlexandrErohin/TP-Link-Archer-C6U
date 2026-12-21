@@ -34,7 +34,7 @@ from tplinkrouterc6u.common.dataclass import (
     IsolatedDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from abc import abstractmethod
 
@@ -59,14 +59,19 @@ class TplinkRequest:
 
         data = response.text
         error = ''
+        parsed = None
+        decrypted = None
         try:
             data = response.json()
+            parsed = data
             if 'data' not in data:
                 # Plain LuCI error answers (e.g. C5400X) are JSON with success/errorcode
                 # and no data block. Report that errorcode instead of "didn't respond with JSON"
                 # (issue #159). With ignore_errors, return the answer as-is.
                 if ignore_errors:
                     return data
+                if self._is_session_expired(data):
+                    self._raise_session_expired(path, data)
                 if isinstance(data, dict) and (
                         data.get('errorcode') not in (None, 0, '0')
                         or data.get('success') is False):
@@ -74,13 +79,19 @@ class TplinkRequest:
                 else:
                     raise Exception("Router didn't respond with JSON")
             else:
-                data = self._decrypt_response(data)
+                decrypted = self._decrypt_response(data)
+                data = decrypted
 
                 if self._is_valid_response(data):
                     self._remember_envelope(data)
                     return data.get(self._data_block)
                 elif ignore_errors:
                     return data
+                elif (self._is_session_expired(data)
+                      or self._is_session_expired(parsed)):
+                    self._raise_session_expired(path, data if data else parsed)
+        except SessionExpired:
+            raise
         except Exception as e:
             error = ('TplinkRouter - {} - An unknown response - {}; Request {} - Response {}'
                      .format(self.__class__.__name__, e, path, data))
@@ -90,11 +101,38 @@ class TplinkRequest:
                         self._encryption.aes_decrypt(response.text))
                 except Exception:
                     pass
+            # Decrypt can fail on a plaintext expiry envelope that still has no usable data block.
+            if not ignore_errors and (
+                    self._is_session_expired(parsed)
+                    or self._is_session_expired(decrypted)):
+                self._raise_session_expired(path, parsed if parsed is not None else data)
         error = ('TplinkRouter - {} - Response with error; Request {} - Response {}'
                  .format(self.__class__.__name__, path, data)) if not error else error
         if self._logger:
             self._logger.debug(error)
         raise ClientError(error)
+
+    @staticmethod
+    def _is_session_expired(payload) -> bool:
+        """True when the router reports ``errorcode=timeout`` (session expiry).
+
+        Nested ``data.errorcode`` counts only when the top-level code is absent.
+        Callers must use this only after a failed response: a successful envelope
+        with a nested timeout field is ordinary data.
+        """
+        if not isinstance(payload, dict):
+            return False
+        code = payload.get('errorcode')
+        if code is None and isinstance(payload.get('data'), dict):
+            code = payload['data'].get('errorcode')
+        return code == 'timeout'
+
+    def _raise_session_expired(self, path: str, response) -> None:
+        message = ('TplinkRouter - {} - Session expired; Request {} - Response {}'
+                   .format(self.__class__.__name__, path, response))
+        if self._logger:
+            self._logger.debug(message)
+        raise SessionExpired(message)
 
     def _is_valid_response(self, data: dict) -> bool:
         return 'success' in data and data['success'] and self._data_block in data
@@ -300,8 +338,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._smart_network = True
         self._wan_ipv4_dynamic = True
         self._internet_status = True
-        self._easymesh = True
-        self._onemesh = True
+        # None until the first probe, then True for supported or False to skip.
+        self._easymesh: bool | None = None
+        self._onemesh: bool | None = None
         self._perf_status = True
         self._url_firmware = 'admin/firmware?form=upgrade&operation=read'
         self._url_ipv4_reservations = 'admin/dhcps?form=reservation&operation=load'
@@ -624,63 +663,58 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         return status
 
+    def _mesh_topology(self, easy, one):
+        # Repeated probes of unsupported forms can freeze some routers. After
+        # a successful probe, report errors and let the next scan try again.
+        if self._easymesh is not False:
+            try:
+                data = self.request(self._url_easymesh_device_list, 'operation=read')
+            except SessionExpired:
+                raise
+            except Exception:
+                if self._easymesh:
+                    raise
+                self._easymesh = False
+            else:
+                self._easymesh = True
+                return easy(data)
+
+        if self._onemesh is not False:
+            try:
+                data = self.request(self._url_onemesh_topology, 'operation=read')
+            except SessionExpired:
+                raise
+            except Exception:
+                if self._onemesh:
+                    raise
+                self._onemesh = False
+            else:
+                self._onemesh = True
+                return one(data) if data else []
+        return []
+
     def get_mesh_nodes(self) -> list[MeshNode]:
         """Return nodes reported by the main EasyMesh or OneMesh router.
 
-        Returns an empty list on routers that do not run EasyMesh or OneMesh: they answer
-        the form with an error, which latches ``_easymesh`` / ``_onemesh`` off so later
-        ``get_mesh_nodes`` / ``get_mesh_clients`` calls skip the probe.
-        A successful empty EasyMesh list does not fall through to OneMesh.
+        The first failed probe of a form returns ``[]`` and latches that form off
+        until a new client is created, so unsupported routers are not re-probed.
+        After a successful probe, later scan errors are raised to the caller.
+        ``SessionExpired`` never latches support. A successful empty EasyMesh
+        list does not fall through to OneMesh.
         """
-        if not self._easymesh and not self._onemesh:
-            return []
-
-        if self._easymesh:
-            try:
-                data = self.request(self._url_easymesh_device_list, 'operation=read')
-            except Exception:
-                self._easymesh = False
-            else:
-                return self._parse_easymesh_nodes(data)
-
-        if self._onemesh:
-            try:
-                data = self.request(self._url_onemesh_topology, 'operation=read')
-            except Exception:
-                self._onemesh = False
-                return []
-            return self._parse_onemesh_nodes(data) if data else []
-
-        return []
+        return self._mesh_topology(self._parse_easymesh_nodes, self._parse_onemesh_nodes)
 
     def get_mesh_clients(self) -> list[MeshApClients]:
         """Return mesh APs with the clients reported by each.
 
-        EasyMesh uses ``mesh_sclient_detail`` per AP; OneMesh returns nodes and clients
-        in one ``mesh_topology`` payload. Returns an empty list on routers without
-        EasyMesh or OneMesh (same latches as ``get_mesh_nodes``). A successful empty
-        EasyMesh list does not fall through to OneMesh.
+        EasyMesh uses ``mesh_sclient_detail`` per AP; OneMesh returns nodes and
+        clients in one ``mesh_topology`` payload. Discovery uses the same latches
+        as ``get_mesh_nodes``: the first failed probe disables that form until a
+        new client, and after known support scan errors propagate. A failed
+        per-AP detail request skips that AP; ``SessionExpired`` is raised.
+        A successful empty EasyMesh list does not fall through to OneMesh.
         """
-        if not self._easymesh and not self._onemesh:
-            return []
-
-        if self._easymesh:
-            try:
-                easymesh_device_list = self.request(self._url_easymesh_device_list, 'operation=read')
-            except Exception:
-                self._easymesh = False
-            else:
-                return self._parse_easymesh_clients(easymesh_device_list)
-
-        if self._onemesh:
-            try:
-                data = self.request(self._url_onemesh_topology, 'operation=read')
-            except Exception:
-                self._onemesh = False
-                return []
-            return self._parse_onemesh_clients(data) if data else []
-
-        return []
+        return self._mesh_topology(self._parse_easymesh_clients, self._parse_onemesh_clients)
 
     @staticmethod
     def _mesh_optional_int(value) -> int | None:
@@ -767,6 +801,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 continue
             try:
                 sclient_detail = self._request_easymesh_sclient_detail(ap_mac)
+            except SessionExpired:
+                raise
             except Exception:
                 continue
             if not sclient_detail:

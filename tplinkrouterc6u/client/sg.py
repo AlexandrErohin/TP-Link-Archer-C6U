@@ -398,16 +398,6 @@ class TplinkRouterSG(TplinkBaseRouter):
         new_path = base if not kept else '{}?{}'.format(base, urlencode(kept))
         return new_path, urlencode(body_params)
 
-    @staticmethod
-    def _check_session_expired(payload: dict) -> None:
-        if not isinstance(payload, dict):
-            return
-        code = payload.get('errorcode')
-        if code is None and isinstance(payload.get('data'), dict):
-            code = payload['data'].get('errorcode')
-        if code == 'timeout':
-            raise SessionExpired('TplinkRouterSG - Session expired')
-
     def _request_plain(self, path: str, data: str,
                        ignore_response: bool = False,
                        ignore_errors: bool = False) -> dict | None:
@@ -435,7 +425,8 @@ class TplinkRouterSG(TplinkBaseRouter):
             return resp.get(self._data_block, resp)
         if ignore_errors:
             return resp
-        self._check_session_expired(resp)
+        if self._is_session_expired(resp):
+            self._raise_session_expired(path, resp)
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
                    .format(path, response.text[:200] if response.text else ''))
         if self._logger:
@@ -488,6 +479,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             return None
 
         resp = None
+        decrypted = None
         decrypted_text = None
         try:
             resp = response.json()
@@ -499,6 +491,11 @@ class TplinkRouterSG(TplinkBaseRouter):
                 return decrypted.get(self._data_block, decrypted)
             elif ignore_errors:
                 return decrypted
+            elif (self._is_session_expired(decrypted)
+                  or self._is_session_expired(resp)):
+                self._raise_session_expired(path, decrypted if decrypted else resp)
+        except SessionExpired:
+            raise
         except Exception as e:
             error = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
                      .format(e, path, response.text[:200] if response.text else ''))
@@ -509,11 +506,14 @@ class TplinkRouterSG(TplinkBaseRouter):
                     error += ' Decrypted response - {}'.format(self._aes_decrypt(resp['data']))
                 except Exception:
                     pass
+            if not ignore_errors and (
+                    self._is_session_expired(resp)
+                    or self._is_session_expired(decrypted)):
+                self._raise_session_expired(path, resp if resp is not None else decrypted)
             if self._logger:
                 self._logger.debug(error)
             raise ClientError(error)
 
-        self._check_session_expired(decrypted)
         error = ('TplinkRouterSG - Response with error; Request {} - Response {}'
                  .format(path, response.text[:200] if response.text else ''))
         if self._logger:

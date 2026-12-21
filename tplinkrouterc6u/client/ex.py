@@ -110,15 +110,20 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # Inherited _ipv6_support from TPLinkMRClientBase: EX uses it for the IPv6 WAN probe
         # TIM XGB834v (and similar): DEV2 objects only answer after the matching web UI
         # page was GETed. Retry via that page when an act returns no data; latch off only
-        # when the page request succeeded and data is still missing (firmware lacks the
-        # object). Transient errors keep the flags so the next poll can recover. See #257.
+        # when the page request succeeded, data is still missing, and that path has never
+        # returned data (firmware lacks the object). A later empty answer after the path
+        # has worked is transient and must not hide clients until the client is recreated.
+        # Transient errors keep the flags so the next poll can recover. See #257 / #293.
         self._ui_page_retry_status = True
         self._ui_page_retry_map = True
         self._ui_page_retry_dhcp = True
         self._ui_page_retry_leases = True
         self._ui_page_access_quirk = False
-        # EasyMesh association tables (VX231v); latch off when the OIDs are missing (e.g. EX920)
-        self._easymesh_assoc_support = True
+        self._ui_page_proven = set()
+        # EasyMesh association tables (VX231v). None until the first conclusive probe,
+        # then True after a data block (including []) or False when the OIDs are missing
+        # (e.g. EX920). After known support, a later drop or empty answer does not latch.
+        self._easymesh_assoc_support = None
         # Per-client metrics (signal, packets, rates, wired online time) come from extra
         # objects queried without an attribute filter. A source latches off when the reply
         # has no data block or raises unexpectedly. Timeout / ClientError are retried next poll.
@@ -287,27 +292,38 @@ class TPLinkEXClient(TPLinkMRClientBase):
 
     def _load_easymesh_clients(self) -> tuple[dict, list | None, list | None, bool]:
         # Clients as listed by the EasyMesh controller's Network Map: Wi-Fi stations and wired hosts.
-        # Probe once; latch off on error or success-without-data so EX920-style firmwares do not
-        # re-hit missing OIDs on every empty host-table poll. Empty lists [] stay supported.
+        # First probe latches off on success-without-data or a non-transient error so EX920-style
+        # firmwares do not re-hit missing OIDs on every empty host-table poll. Empty lists [] stay
+        # supported. Timeout / connection error / ClientError are retried. After a successful
+        # data block, a later drop or empty answer keeps the fallback on for the next poll.
         # Row lists are returned so get_status() can fill per-client metrics without a second act.
         # None means that act had no data block. The last flag is False when this call did not
         # fetch the tables.
-        if not self._easymesh_assoc_support:
+        if self._easymesh_assoc_support is False:
             return {}, None, None, False
         try:
             _, values = self.req_act([
                 self.ActItem(self.ActItem.GL, 'DEV2_WIFI_APDEV_ASSOCDEV'),
                 self.ActItem(self.ActItem.GL, 'DEV2_WIFI_APDEV_ETHASSOCDEV'),
             ])
+        except (Timeout, RequestsConnectionError, ClientError) as e:
+            if self._logger:
+                self._logger.debug(
+                    'TplinkRouter - EX - EasyMesh association probe failed, will retry: %s', e)
+            return {}, None, None, False
         except Exception:
-            self._easymesh_assoc_support = False
+            if not self._easymesh_assoc_support:
+                self._easymesh_assoc_support = False
             return {}, None, None, False
 
         assoc = values[0] if values else None
         eth = values[1] if values and len(values) > 1 else None
         if assoc is None and eth is None:
-            self._easymesh_assoc_support = False
+            if not self._easymesh_assoc_support:
+                self._easymesh_assoc_support = False
             return {}, None, None, False
+
+        self._easymesh_assoc_support = True
 
         assoc_rows = None if self._act_data_missing(assoc) else self._to_list(assoc)
         eth_rows = None if self._act_data_missing(eth) else self._to_list(eth)
@@ -371,7 +387,8 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 if len(mem_proc) > 1 and not self._act_data_missing(mem_proc[1]):
                     values[5] = mem_proc[1]
                     self._ui_page_access_quirk = True
-                if self._act_data_missing(values[4]) and self._act_data_missing(values[5]):
+                if (self._act_data_missing(values[4]) and self._act_data_missing(values[5])
+                        and 'status' not in self._ui_page_proven):
                     self._ui_page_retry_status = False
             except Exception as e:
                 if self._logger:
@@ -394,8 +411,10 @@ class TPLinkEXClient(TPLinkMRClientBase):
                         values[i] = map_vals[i]
                 if recovered:
                     self._ui_page_access_quirk = True
-                if self._act_data_missing(values[2]) and self._act_data_missing(values[3]):
-                    # Still no Wi-Fi/hosts after the map page → firmware lacks them
+                if (self._act_data_missing(values[2]) and self._act_data_missing(values[3])
+                        and 'map' not in self._ui_page_proven):
+                    # Still no Wi-Fi/hosts after the map page → firmware lacks them,
+                    # unless they have come back before (then this answer is transient)
                     self._ui_page_retry_map = False
             except Exception as e:
                 if self._logger:
@@ -407,6 +426,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 self._request_ui_page('main/networkMap.htm')
             except Exception:
                 pass
+
+        if not self._act_data_missing(values[4]) or not self._act_data_missing(values[5]):
+            self._ui_page_proven.add('status')
+        if not self._act_data_missing(values[2]) or not self._act_data_missing(values[3]):
+            self._ui_page_proven.add('map')
 
         if values and self._act_data_missing(values[0]):
             # Same EasyMesh controller firmwares may also answer DEV2_ADT_LAN without data
@@ -726,11 +750,13 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 data = values[0] if values else None
                 if not self._act_data_missing(data):
                     self._ui_page_access_quirk = True
-                else:
+                elif 'dhcp' not in self._ui_page_proven:
                     self._ui_page_retry_dhcp = False
             except Exception as e:
                 if self._logger:
                     self._logger.debug('TplinkRouter - EX - UI page retry (dhcp.htm) failed: %s', e)
+        if not self._act_data_missing(data):
+            self._ui_page_proven.add('dhcp')
 
         ipv4_reservations = []
         for item in self._to_list(data):
@@ -759,11 +785,13 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 data = values[0] if values else None
                 if not self._act_data_missing(data):
                     self._ui_page_access_quirk = True
-                else:
+                elif 'leases' not in self._ui_page_proven:
                     self._ui_page_retry_leases = False
             except Exception as e:
                 if self._logger:
                     self._logger.debug('TplinkRouter - EX - UI page retry (networkMap.htm/leases) failed: %s', e)
+        if not self._act_data_missing(data):
+            self._ui_page_proven.add('leases')
 
         dhcp_leases = []
         for item in self._to_list(data):

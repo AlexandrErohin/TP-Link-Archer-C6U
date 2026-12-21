@@ -2,7 +2,7 @@ from unittest import main, TestCase
 from datetime import datetime
 from macaddress import EUI48
 from ipaddress import IPv4Address
-from requests.exceptions import Timeout
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 from tplinkrouterc6u import (
     TPLinkEXClient,
     TPLinkEXClientGCMOAEP,
@@ -602,7 +602,7 @@ class TestTPLinkEXClient(TestCase):
                 return 200, EMPTY
 
         client = TPLinkEXClientTest('', '')
-        self.assertTrue(client._easymesh_assoc_support)
+        self.assertIsNone(client._easymesh_assoc_support)
         first = client.get_status()
         self.assertEqual(first.clients_total, 0)
         self.assertFalse(client._easymesh_assoc_support)
@@ -638,6 +638,87 @@ class TestTPLinkEXClient(TestCase):
         mesh_hits.clear()
         client.get_status()
         self.assertEqual(len(mesh_hits), 0)
+
+    def test_get_status_easymesh_assoc_survives_drop_after_it_worked(self) -> None:
+        """A dropped association request after fallback already worked must not hide clients (#293)."""
+        DEV2_ADT_LAN = ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.4.1","stack":"1,0,0,0,0,0"}],'
+                        '"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+        HOST_EMPTY = '{"data":[],"operation":"gl","oid":"DEV2_HOST_ENTRY","success":true}'
+        ASSOC = (
+            '{"data":[{"X_TP_HostName":"phone","X_TP_IPAddress":"192.168.1.100","MACAddress":"B6:3A:3A:1D:57:9C",'
+            '"active":"1","stack":"1,2,1,1,0,0"}],"operation":"gl","oid":"DEV2_WIFI_APDEV_ASSOCDEV","success":true}')
+        ETH = '{"data":[],"operation":"gl","oid":"DEV2_WIFI_APDEV_ETHASSOCDEV","success":true}'
+        EMPTY = '{"success":true, "errorcode":0}'
+        mesh_hits = []
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+            drop = False
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET' or not data_str:
+                    return 200, ''
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, DEV2_ADT_LAN
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, HOST_EMPTY
+                if 'DEV2_WIFI_APDEV_ASSOCDEV' in data_str or 'DEV2_WIFI_APDEV_ETHASSOCDEV' in data_str:
+                    mesh_hits.append(data_str)
+                    if self.drop:
+                        raise ClientException('RemoteDisconnected')
+                    if 'DEV2_WIFI_APDEV_ASSOCDEV' in data_str:
+                        return 200, ASSOC
+                    return 200, ETH
+                return 200, EMPTY
+
+        client = TPLinkEXClientTest('', '')
+        self.assertEqual(client.get_status().clients_total, 1)
+        self.assertTrue(client._easymesh_assoc_support)
+
+        client.drop = True
+        self.assertEqual(client.get_status().clients_total, 0)
+        self.assertTrue(client._easymesh_assoc_support)
+
+        client.drop = False
+        mesh_hits.clear()
+        self.assertEqual(client.get_status().clients_total, 1)
+        self.assertTrue(any('DEV2_WIFI_APDEV_ASSOCDEV' in (hit or '') for hit in mesh_hits))
+
+    def test_get_status_easymesh_assoc_retries_transient_first_probe(self) -> None:
+        DEV2_ADT_LAN = ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.4.1","stack":"1,0,0,0,0,0"}],'
+                        '"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+        HOST_EMPTY = '{"data":[],"operation":"gl","oid":"DEV2_HOST_ENTRY","success":true}'
+        ASSOC = (
+            '{"data":[{"X_TP_HostName":"phone","X_TP_IPAddress":"192.168.1.100","MACAddress":"B6:3A:3A:1D:57:9C",'
+            '"active":"1","stack":"1,2,1,1,0,0"}],"operation":"gl","oid":"DEV2_WIFI_APDEV_ASSOCDEV","success":true}')
+        ETH = '{"data":[],"operation":"gl","oid":"DEV2_WIFI_APDEV_ETHASSOCDEV","success":true}'
+        EMPTY = '{"success":true, "errorcode":0}'
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+            fail_once = True
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET' or not data_str:
+                    return 200, ''
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, DEV2_ADT_LAN
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, HOST_EMPTY
+                if 'DEV2_WIFI_APDEV_ASSOCDEV' in data_str:
+                    if self.fail_once:
+                        self.fail_once = False
+                        raise RequestsConnectionError('RemoteDisconnected')
+                    return 200, ASSOC
+                if 'DEV2_WIFI_APDEV_ETHASSOCDEV' in data_str:
+                    return 200, ETH
+                return 200, EMPTY
+
+        client = TPLinkEXClientTest('', '')
+        self.assertEqual(client.get_status().clients_total, 0)
+        self.assertIsNone(client._easymesh_assoc_support)
+        self.assertEqual(client.get_status().clients_total, 1)
+        self.assertTrue(client._easymesh_assoc_support)
 
     def test_get_status_NE200(self) -> None:
         DEV2_ADT_LAN = ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.4.1","stack":"1,0,0,0,0,0"}],'
@@ -2158,6 +2239,98 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(result[0].hostname, 'phone')
         self.assertTrue(client._ui_page_access_quirk)
         self.assertTrue(any(u.endswith('networkMap.htm') for u in client.pages))
+
+    def test_get_status_map_retry_not_latched_after_it_worked(self) -> None:
+        """Once hosts have come back, one empty poll must not disable the map retry (#293)."""
+        EMPTY_OID = '{"success":true,"errorcode":0}'
+        DEV2_ADT_LAN = ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.1.1","stack":"1,0,0,0,0,0"}],'
+                        '"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+        DEV2_ADT_WAN = ('{"data":[{"enable":"1","MACAddr":"BF-75-44-4C-DC-9E","connIPv4Address":"203.0.113.10",'
+                        '"connIPv4Gateway":"203.0.113.1","stack":"1,0,0,0,0,0"}],"operation":"gl",'
+                        '"oid":"DEV2_ADT_WAN","success":true}')
+        DEV2_ADT_WIFI_COMMON = ('{"data":[{"primaryEnable":"1","guestEnable":"0","stack":"1,0,0,0,0,0"}],'
+                                '"operation":"gl","oid":"DEV2_ADT_WIFI_COMMON","success":true}')
+        DEV2_HOST_ENTRY = ('{"data":[{"active":"1","X_TP_LanConnType":"1","physAddress":"66-E2-02-BD-B5-1B",'
+                           '"IPAddress":"192.168.1.20","hostName":"phone","stack":"1,0,0,0,0,0"}],"operation":"gl",'
+                           '"oid":"DEV2_HOST_ENTRY","success":true}')
+        DEV2_MEM_STATUS = ('{"data":{"total":"100","free":"40","stack":"0,0,0,0,0,0"},"operation":"go",'
+                           '"oid":"DEV2_MEM_STATUS","success":true}')
+        DEV2_PROC_STATUS = ('{"data":{"CPUUsage":"25","stack":"0,0,0,0,0,0"},"operation":"go",'
+                            '"oid":"DEV2_PROC_STATUS","success":true}')
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+            page = 'status'
+            degraded = False
+            needs_map_page = False
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET':
+                    if url.endswith('networkMap.htm'):
+                        self.page = 'networkMap'
+                    return 200, ''
+                if not data_str:
+                    raise ClientException()
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, DEV2_ADT_LAN
+                if 'DEV2_ADT_WAN' in data_str:
+                    return 200, DEV2_ADT_WAN
+                hosts_ok = not self.degraded and (self.page == 'networkMap' or not self.needs_map_page)
+                if 'DEV2_ADT_WIFI_COMMON' in data_str:
+                    return 200, DEV2_ADT_WIFI_COMMON if hosts_ok else EMPTY_OID
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, DEV2_HOST_ENTRY if hosts_ok else EMPTY_OID
+                if 'DEV2_MEM_STATUS' in data_str:
+                    return 200, DEV2_MEM_STATUS
+                if 'DEV2_PROC_STATUS' in data_str:
+                    return 200, DEV2_PROC_STATUS
+                raise ClientException()
+
+        for needs_map_page in (True, False):
+            with self.subTest(needs_map_page=needs_map_page):
+                client = TPLinkEXClientTest('', '')
+                client.needs_map_page = needs_map_page
+
+                self.assertEqual(client.get_status().clients_total, 1)
+
+                client.page = 'status'
+                client.degraded = True
+                self.assertEqual(client.get_status().clients_total, 0)
+                self.assertTrue(client._ui_page_retry_map)
+
+                client.page = 'status'
+                client.degraded = False
+                self.assertEqual(client.get_status().clients_total, 1)
+
+    def test_get_ipv4_reservations_page_retry_not_latched_after_it_worked(self) -> None:
+        EMPTY_OID = '{"success":true,"errorcode":0}'
+        RES = ('{"data":[{"enable":"1","chaddr":"bf:75:44:4c:dc:9e","yiaddr":"192.168.1.50",'
+               '"stack":"1,1,0,0,0,0"}],"operation":"gl","oid":"DEV2_DHCPV4_POOL_STATICADDR","success":true}')
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+            allow_dhcp = False
+            degraded = False
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET':
+                    if url.endswith('dhcp.htm'):
+                        self.allow_dhcp = True
+                    return 200, ''
+                if 'DEV2_DHCPV4_POOL_STATICADDR' in data_str:
+                    if self.degraded or not self.allow_dhcp:
+                        return 200, EMPTY_OID
+                    return 200, RES
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        self.assertEqual(len(client.get_ipv4_reservations()), 1)
+        client.allow_dhcp = False
+        client.degraded = True
+        self.assertEqual(client.get_ipv4_reservations(), [])
+        self.assertTrue(client._ui_page_retry_dhcp)
+        client.degraded = False
+        self.assertEqual(len(client.get_ipv4_reservations()), 1)
 
     def test_get_status_page_retry_survives_transient_error(self) -> None:
         """A timeout on status.htm / networkMap.htm must not permanently disable retries (#257)."""
