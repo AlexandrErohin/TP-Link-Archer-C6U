@@ -31,7 +31,7 @@ from binascii import hexlify
 from requests import post
 
 from tplinkrouterc6u.client.c6u import TplinkBaseRouter
-from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 
 # SG_L1_S2 and CE_RED certifications that trigger enhanced encryption
 SG_CERTIFICATIONS = ['SG CLS L1 STAGE2', 'EU CE RED']
@@ -425,6 +425,8 @@ class TplinkRouterSG(TplinkBaseRouter):
             return resp.get(self._data_block, resp)
         if ignore_errors:
             return resp
+        if self._is_session_expired(resp):
+            self._raise_session_expired(path, resp)
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
                    .format(path, response.text[:200] if response.text else ''))
         if self._logger:
@@ -477,6 +479,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             return None
 
         resp = None
+        decrypted = None
         decrypted_text = None
         try:
             resp = response.json()
@@ -488,6 +491,11 @@ class TplinkRouterSG(TplinkBaseRouter):
                 return decrypted.get(self._data_block, decrypted)
             elif ignore_errors:
                 return decrypted
+            elif (self._is_session_expired(decrypted)
+                  or self._is_session_expired(resp)):
+                self._raise_session_expired(path, decrypted if decrypted else resp)
+        except SessionExpired:
+            raise
         except Exception as e:
             error = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
                      .format(e, path, response.text[:200] if response.text else ''))
@@ -498,6 +506,10 @@ class TplinkRouterSG(TplinkBaseRouter):
                     error += ' Decrypted response - {}'.format(self._aes_decrypt(resp['data']))
                 except Exception:
                     pass
+            if not ignore_errors and (
+                    self._is_session_expired(resp)
+                    or self._is_session_expired(decrypted)):
+                self._raise_session_expired(path, resp if resp is not None else decrypted)
             if self._logger:
                 self._logger.debug(error)
             raise ClientError(error)

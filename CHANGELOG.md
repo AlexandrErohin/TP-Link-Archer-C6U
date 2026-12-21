@@ -1,5 +1,11 @@
 # Changelog
 
+## [UNRELEASED]
+
+### Fixed
+
+- **C6U / SG / AX72 / V1_11 / C5400X / C1200:** `get_mesh_nodes()` / `get_mesh_clients()` keep known EasyMesh/OneMesh support after a later timeout or `ClientError`. The first failed probe still returns `[]` and latches that form off until a new client; a successful empty EasyMesh list still skips OneMesh. `request()` raises `SessionExpired` when the router reports `errorcode=timeout`, so session expiry does not decide mesh support. After known support, scan errors propagate. ([#304](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/304)).
+
 ## [5.47.0] - 2026-12-18
 
 ### Fixed

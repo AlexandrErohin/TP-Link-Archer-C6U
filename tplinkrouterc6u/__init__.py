@@ -86,4 +86,4 @@ from tplinkrouterc6u.common.dataclass import (
     RouterTime,
     SystemLog,
 )
-from tplinkrouterc6u.common.exception import ClientException, ClientError, AuthorizeError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, AuthorizeError, SessionExpired
