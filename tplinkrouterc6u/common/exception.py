@@ -8,3 +8,7 @@ class ClientError(ClientException):
 
 class AuthorizeError(ClientException):
     pass
+
+
+class SessionExpired(ClientError):
+    """The router explicitly reported that the authenticated session expired."""
