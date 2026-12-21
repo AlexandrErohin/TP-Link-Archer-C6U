@@ -2,8 +2,13 @@
 
 ## [UNRELEASED]
 
+### Added
+
+- **TL-WA850RE:** `TplinkWA850RERouter` for TP-Link TL-WA850RE v5.0 (firmware 1.0.0 Build 20181107 Rel. 73626). Same cookie/nonce MD5 login as RE365, served from `/data/`. Detection uses the inherited login-based `supports()`. `get_status()` reports firmware, LAN MAC and Wi-Fi associations; `wifi_5g_enable` stays `None` because the model is 2.4 GHz only. Live tests confirmed login, firmware and LAN MAC; the Wi-Fi client list follows the firmware sample `status.json` and was not confirmed on hardware. `reboot` / `set_wifi` / `get_ipv4_status` raise `NotImplementedError`. ([#310](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/310)).
+
 ### Fixed
 
+- **RE365 / TL-WA850RE:** `get_status()` and `get_firmware()` no longer call `authorize()` themselves; the caller must log in first, as with the other clients. `get_firmware()` uses `firmware.set.json` `model` when present and otherwise the model cached at login (`lang.json` on TL-WA850RE).
 - **EX:** `get_status()` keeps EasyMesh client fallback and UI page retries after they have already returned data. A later empty host table, missing association block, or dropped association request no longer latches those paths off for the rest of the client lifetime (VX800v). The first conclusive miss still latches so firmwares without the OIDs (EX920) are not re-probed every poll; timeout / connection error / `ClientError` on the association probe are retried. The same proven-path rule applies to `get_ipv4_reservations()` and `get_ipv4_dhcp_leases()` page retries. ([#293](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/293)).
 - **C6U / SG / AX72 / V1_11 / C5400X / C1200:** `get_mesh_nodes()` / `get_mesh_clients()` keep known EasyMesh/OneMesh support after a later timeout or `ClientError`. The first failed probe still returns `[]` and latches that form off until a new client; a successful empty EasyMesh list still skips OneMesh. `request()` raises `SessionExpired` when the router reports `errorcode=timeout`, so session expiry does not decide mesh support. After known support, scan errors propagate. ([#304](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/304)).
 

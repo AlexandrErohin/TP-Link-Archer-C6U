@@ -62,7 +62,7 @@ class FakeDevice(BaseHTTPRequestHandler):
                                   "mac": "74-D4-35-A1-87-50", "type": "2.4G"}]},
             "/data/status_lan_ipv4.json": {"lan_macaddr": "00-14-78-B1-09-45"},
             "/data/firmware.set.json": {
-                "firmware_version": "1.0.0", "hardware_version": "TL-WA850RE v1.0"},
+                "firmware_version": "1.0.0", "hardware_version": "TL-WA850RE v5.0"},
         }.get(self.path)
         if data is None:
             return self._reply(b"<H1>404</H1>", 404)
@@ -89,15 +89,18 @@ class TestWA850REClient(unittest.TestCase):
     def paths(self):
         return [path for path, _ in self.device.calls]
 
-    def test_supports_sends_no_login(self):
+    def test_supports_logs_in(self):
         self.assertTrue(self.router.supports())
-        self.assertNotIn("/data/login.json", self.paths())
+        self.assertIn("/data/login.json", self.paths())
+        self.assertTrue(self.router._authorized)
 
-    def test_supports_rejects_other_model(self):
-        self.device.model = "RE999"
+    def test_supports_rejects_wrong_password(self):
+        self.router.password = "wrong"
         self.assertFalse(self.router.supports())
+        self.assertFalse(self.router._authorized)
 
     def test_status(self):
+        self.router.authorize()
         status = self.router.get_status()
         self.assertEqual(status.wifi_clients_total, 1)
         self.assertEqual(status.devices[0].hostname, "Phone")
@@ -108,8 +111,10 @@ class TestWA850REClient(unittest.TestCase):
         self.assertIsNone(status.wifi_5g_enable)  # 2.4 GHz only
 
     def test_firmware_model_from_lang(self):
+        self.router.authorize()
         firmware = self.router.get_firmware()
         self.assertEqual(firmware.model, "TL-WA850RE")
+        self.assertEqual(firmware.hardware_version, "TL-WA850RE v5.0")
         self.assertEqual(firmware.firmware_version, "1.0.0")
 
     def test_nonce_falls_back_to_lang(self):
@@ -130,11 +135,32 @@ class TestWA850REClient(unittest.TestCase):
             self.router.authorize()
         self.assertNotIn("/data/login.json", self.paths())
 
+    def test_status_errors_use_wa850re_label(self):
+        self.router.authorize()
+        self.device.logged_in = True
+        original = FakeDevice.do_POST
+
+        def missing_grid(handler):
+            form = parse_qs(handler.rfile.read(int(handler.headers["Content-Length"])).decode())
+            form = {k: v[0] for k, v in form.items()}
+            handler.server.calls.append((handler.path, form))
+            if handler.path == "/data/status.json":
+                return handler._reply({"success": True, "data": {"wirelessCount": 1}})
+            return original(handler)
+
+        FakeDevice.do_POST = missing_grid
+        try:
+            with self.assertRaisesRegex(ClientException, "WA850RE: wirelessGrid"):
+                self.router.get_status()
+        finally:
+            FakeDevice.do_POST = original
+
     def test_expired_session_allows_new_login(self):
         self.router.authorize()
         self.device.logged_in = False
         with self.assertRaisesRegex(ClientException, "session expired"):
             self.router.get_status()
+        self.router.authorize()
         self.assertEqual(self.router.get_status().wifi_clients_total, 1)
 
     def test_failed_logout_still_clears_session(self):

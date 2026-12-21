@@ -79,7 +79,8 @@ logger = Logger('test')
 # router = TplinkRE813XERouter('http://192.168.0.1', 'WebEncryptedPassword', logger=logger)
 # RE365: local web password (plaintext); reboot / set_wifi / get_ipv4_status are NotImplementedError
 # router = TplinkRE365Router('http://192.168.0.1', 'password', logger=logger)
-# TL-WA850RE: local web password (plaintext); reboot / set_wifi / get_ipv4_status are NotImplementedError
+# TL-WA850RE v5.0: local web password (plaintext); reboot / set_wifi / get_ipv4_status are NotImplementedError.
+# 2.4 GHz only (`wifi_5g_enable` is None). Wi-Fi client rows follow the firmware sample and were not confirmed on hardware.
 # router = TplinkWA850RERouter('http://192.168.0.1', 'password', logger=logger)
 # RE235BE: local web password (plaintext); same API as RE813XE over the classic LuCI encryption
 # router = TplinkRE235BERouter('http://192.168.0.1', 'password', logger=logger)
@@ -1120,7 +1121,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - TL-SG108E v6.0
 - TL-WA1201 3.0
 - TL-WA3001 v1.0
-- TL-WA850RE v5.0 (firmware 1.0.0 Build 20181107 Rel. 73626; Wi-Fi clients / firmware / LAN MAC via `TplinkWA850RERouter`, plaintext local password)
+- TL-WA850RE v5.0 (firmware 1.0.0 Build 20181107 Rel. 73626; firmware / LAN MAC via `TplinkWA850RERouter`, plaintext local password; 2.4 GHz only; Wi-Fi client list not confirmed on hardware)
 - TL-WR841N v14
 - TL-WR844N v1.0
 - TL-WR3002X v1.0

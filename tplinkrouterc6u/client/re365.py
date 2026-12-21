@@ -79,7 +79,8 @@ def _device_from_wireless_item(item: dict) -> Device | None:
     )
 
 
-def devices_from_wireless_grid(grid: list, logger: Logger | None = None) -> list[Device]:
+def devices_from_wireless_grid(grid: list, logger: Logger | None = None,
+                               label: str = "RE365") -> list[Device]:
     """Convert the active Wi-Fi client list into Device objects.
 
     Malformed rows are skipped (optional debug log) so one bad MAC does not
@@ -93,7 +94,7 @@ def devices_from_wireless_grid(grid: list, logger: Logger | None = None) -> list
         device = _device_from_wireless_item(item)
         if device is None:
             if logger is not None:
-                logger.debug("RE365: skipping malformed wirelessGrid entry: %r", item)
+                logger.debug("%s: skipping malformed wirelessGrid entry: %r", label, item)
             continue
         if device.macaddr in seen:
             continue
@@ -112,6 +113,8 @@ class TplinkRE365Router(AbstractRouter):
     on the tested firmware.
     """
 
+    _LABEL = "RE365"
+
     def __init__(self, host: str, password: str, username: str = "admin",
                  logger: Logger | None = None, verify_ssl: bool = True,
                  timeout: int = 30) -> None:
@@ -127,6 +130,7 @@ class TplinkRE365Router(AbstractRouter):
             "User-Agent": "Mozilla/5.0 (tplinkrouterc6u RE365 experimental)",
         })
         self._authorized = False
+        self._model = ""
 
     def _post(self, resource: str, data: dict) -> dict:
         """POST form data and validate the RE365 API response envelope.
@@ -150,18 +154,18 @@ class TplinkRE365Router(AbstractRouter):
             result = response.json()
         except ValueError as exc:
             raise ClientException(
-                f"RE365 {resource}: invalid JSON response"
+                f"{self._LABEL} {resource}: invalid JSON response"
             ) from exc
 
         if not isinstance(result, dict):
             raise ClientException(
-                f"RE365 {resource}: unexpected response format"
+                f"{self._LABEL} {resource}: unexpected response format"
             )
 
         # 'timeout' and 'success' are fields in the RE365 response, not HTTP codes.
         if result.get("timeout") is True:
             raise ClientException(
-                f"RE365 {resource}: device reported timeout"
+                f"{self._LABEL} {resource}: device reported timeout"
             )
 
         if result.get("success") is not True:
@@ -169,11 +173,11 @@ class TplinkRE365Router(AbstractRouter):
 
             if resource == "login.json":
                 raise AuthorizeError(
-                    f"RE365: login rejected (code={errorcode})"
+                    f"{self._LABEL}: login rejected (code={errorcode})"
                 )
 
             raise ClientException(
-                f"RE365 {resource}: API error (code={errorcode})"
+                f"{self._LABEL} {resource}: API error (code={errorcode})"
             )
         return result
 
@@ -188,7 +192,7 @@ class TplinkRE365Router(AbstractRouter):
 
         if not isinstance(data, dict):
             raise ClientException(
-                f"RE365 {resource}: missing or invalid data"
+                f"{self._LABEL} {resource}: missing or invalid data"
             )
 
         return data
@@ -212,7 +216,7 @@ class TplinkRE365Router(AbstractRouter):
 
             if not nonce:
                 raise ClientException(
-                    "RE365: COOKIE missing from initial response"
+                    f"{self._LABEL}: COOKIE missing from initial response"
                 )
 
             self._post("login.json", {
@@ -240,26 +244,25 @@ class TplinkRE365Router(AbstractRouter):
             return True
         except Exception as exc:
             if self._logger:
-                self._logger.debug("RE365 detection failed: %s", exc)
+                self._logger.debug("%s detection failed: %s", self._LABEL, exc)
             return False
 
     def get_status(self) -> Status:
         """Return active Wi-Fi associations and the RE365's LAN identity."""
-        self.authorize()
         data = self._read_data("status.json")
         grid = data.get("wirelessGrid")
         if not isinstance(grid, list):
-            raise ClientException("RE365: wirelessGrid missing from status response")
+            raise ClientException(f"{self._LABEL}: wirelessGrid missing from status response")
         count = data.get("wirelessCount")
         if isinstance(count, int) and count > 0 and not grid:
             raise ClientException(
-                "RE365: wirelessCount indicates connected clients "
+                f"{self._LABEL}: wirelessCount indicates connected clients "
                 "but wirelessGrid is empty"
             )
-        devices = devices_from_wireless_grid(grid, self._logger)
+        devices = devices_from_wireless_grid(grid, self._logger, self._LABEL)
         if isinstance(count, int) and count > 0 and not devices:
             raise ClientException(
-                "RE365: wirelessCount indicates connected clients "
+                f"{self._LABEL}: wirelessCount indicates connected clients "
                 "but no usable wirelessGrid entries"
             )
         status = Status()
@@ -272,28 +275,25 @@ class TplinkRE365Router(AbstractRouter):
         lan_data = self._read_data("status_lan_ipv4.json")
         lan_mac = lan_data.get("lan_macaddr")
         if not lan_mac:
-            raise ClientException("RE365: lan_macaddr missing from status_lan_ipv4")
+            raise ClientException(f"{self._LABEL}: lan_macaddr missing from status_lan_ipv4")
         status._lan_macaddr = get_mac(lan_mac)
 
         return status
 
     def get_firmware(self) -> Firmware:
         """Read model, hardware version, and firmware version from the RE365."""
-        self.authorize()
-
         data = self._read_data("firmware.set.json")
         try:
             hardware_version = data["hardware_version"]
-            model = data["model"]
             firmware_version = data["firmware_version"]
         except KeyError as exc:
             raise ClientException(
-                f"RE365 firmware.set.json: missing field {exc.args[0]!r}"
+                f"{self._LABEL} firmware.set.json: missing field {exc.args[0]!r}"
             ) from exc
 
         return Firmware(
             hardware_version=hardware_version,
-            model=model,
+            model=data.get("model") or self._model,
             firmware_version=firmware_version,
         )
 

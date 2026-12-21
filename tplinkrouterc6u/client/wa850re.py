@@ -1,16 +1,15 @@
 """TP-Link TL-WA850RE client implementation for tplinkrouterc6u.
 
 Same JSON API and cookie/nonce MD5 login as the RE365, but served from ``/data/``
-instead of ``/webpages/data/``. Two differences matter here: ``lang.json`` and
-``login.type.json`` answer before login, so the device is recognised without
-sending a password, and ``firmware.set.json`` carries no model name.
+instead of ``/webpages/data/``. ``login.type.json`` answers before login, and
+``firmware.set.json`` carries no model name.
 """
 from __future__ import annotations
 
 from logging import Logger
 
 from tplinkrouterc6u.client.re365 import TplinkRE365Router, _login_hash
-from tplinkrouterc6u.common.dataclass import Firmware, Status
+from tplinkrouterc6u.common.dataclass import Status
 from tplinkrouterc6u.common.exception import AuthorizeError, ClientException
 
 
@@ -19,9 +18,10 @@ class TplinkWA850RERouter(TplinkRE365Router):
 
     Use the local web password (plaintext); the firmware has no username.
     ``get_ipv4_status`` / ``reboot`` / ``set_wifi`` raise ``NotImplementedError``.
+    Detection uses the inherited login-based ``supports()``.
     """
 
-    _MODELS = ("TL-WA850RE",)
+    _LABEL = "WA850RE"
 
     def __init__(self, host: str, password: str, username: str = "admin",
                  logger: Logger | None = None, verify_ssl: bool = True,
@@ -31,7 +31,6 @@ class TplinkWA850RERouter(TplinkRE365Router):
             "Referer": f"{self.host}/",
             "User-Agent": "Mozilla/5.0 (tplinkrouterc6u WA850RE)",
         })
-        self._model = ""
 
     def _post(self, resource: str, data: dict) -> dict:
         """POST form data to /data/ and validate the response envelope."""
@@ -61,15 +60,6 @@ class TplinkWA850RERouter(TplinkRE365Router):
             self._authorized = False
             raise ClientException(f"WA850RE {resource}: session expired")
         raise ClientException(f"WA850RE {resource}: API error (code={errorcode})")
-
-    def supports(self) -> bool:
-        """Recognise the device from its pre-login model name; sends no password."""
-        try:
-            return self._read_data("lang.json").get("model") in self._MODELS
-        except Exception as exc:
-            if self._logger:
-                self._logger.debug("WA850RE detection failed: %s", exc)
-            return False
 
     def authorize(self) -> None:
         """Log in with the nonce the device issues in lang.json."""
@@ -107,20 +97,6 @@ class TplinkWA850RERouter(TplinkRE365Router):
         status = super().get_status()
         status.wifi_5g_enable = None
         return status
-
-    def get_firmware(self) -> Firmware:
-        """Read firmware details; the model name comes from lang.json."""
-        self.authorize()
-        data = self._read_data("firmware.set.json")
-        try:
-            return Firmware(
-                hardware_version=data["hardware_version"],
-                model=data.get("model") or self._model,
-                firmware_version=data["firmware_version"],
-            )
-        except KeyError as exc:
-            raise ClientException(
-                f"WA850RE firmware.set.json: missing field {exc.args[0]!r}") from exc
 
     def logout(self) -> None:
         """Request logout and always discard the local session state."""

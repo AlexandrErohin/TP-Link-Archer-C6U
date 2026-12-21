@@ -29,14 +29,10 @@ class TestRE365Client(unittest.TestCase):
     def read_status(self, wifi_data):
         """Mock the Wi-Fi and LAN status endpoints in their expected order."""
         lan_data = {"lan_macaddr": "AA:BB:CC:DD:EE:FF"}
-        with (
-            patch.object(self.router, "authorize") as authorize,
-            patch.object(
-                self.router, "_read_data", side_effect=[wifi_data, lan_data]
-            ) as read,
-        ):
+        with patch.object(
+            self.router, "_read_data", side_effect=[wifi_data, lan_data]
+        ) as read:
             status = self.router.get_status()
-        authorize.assert_called_once_with()
         self.assertEqual(
             read.call_args_list,
             [call("status.json"), call("status_lan_ipv4.json")],
@@ -98,7 +94,6 @@ class TestRE365Client(unittest.TestCase):
 
     def test_get_status_missing_grid(self):
         with (
-            patch.object(self.router, "authorize"),
             patch.object(self.router, "_read_data", return_value={"wirelessCount": 2}),
             self.assertRaisesRegex(ClientException, "wirelessGrid"),
         ):
@@ -106,7 +101,6 @@ class TestRE365Client(unittest.TestCase):
 
     def test_get_status_api_error(self):
         with (
-            patch.object(self.router, "authorize"),
             patch.object(
                 self.router, "_read_data", side_effect=ClientException("API error")
             ),
@@ -122,7 +116,6 @@ class TestRE365Client(unittest.TestCase):
             ],
         }
         with (
-            patch.object(self.router, "authorize"),
             patch.object(
                 self.router, "_read_data",
                 side_effect=[wifi_data, ClientException("LAN error")]
@@ -150,12 +143,9 @@ class TestRE365Client(unittest.TestCase):
                  "type": "5G"},
             ],
         }
-        with (
-            patch.object(self.router, "authorize"),
-            patch.object(
-                self.router, "_read_data",
-                side_effect=[wifi_data, {"lan_macaddr": "AA:BB:CC:DD:EE:FF"}]
-            ),
+        with patch.object(
+            self.router, "_read_data",
+            side_effect=[wifi_data, {"lan_macaddr": "AA:BB:CC:DD:EE:FF"}],
         ):
             status = self.router.get_status()
         self.assertEqual(status.clients_total, 2)
@@ -169,7 +159,6 @@ class TestRE365Client(unittest.TestCase):
             "wirelessGrid": [],
         }
         with (
-            patch.object(self.router, "authorize"),
             patch.object(
                 self.router, "_read_data",
                 side_effect=[wifi_data, {"ip": "192.168.0.1"}]
@@ -180,7 +169,6 @@ class TestRE365Client(unittest.TestCase):
 
     def test_get_status_inconsistent_wireless_count(self):
         with (
-            patch.object(self.router, "authorize"),
             patch.object(self.router, "_read_data", return_value={
                 "wirelessCount": 3,
                 "wirelessGrid": [],
@@ -238,22 +226,27 @@ class TestRE365Client(unittest.TestCase):
             self.assertIs(self.router.supports(), False)
 
     def test_get_firmware(self):
-        with (
-            patch.object(self.router, "authorize"),
-            patch.object(self.router, "_read_data", return_value={
-                "model": "RE365",
-                "hardware_version": "RE365 v1.0",
-                "firmware_version": "1.0.4",
-            }),
-        ):
+        with patch.object(self.router, "_read_data", return_value={
+            "model": "RE365",
+            "hardware_version": "RE365 v1.0",
+            "firmware_version": "1.0.4",
+        }):
             firmware = self.router.get_firmware()
         self.assertEqual(firmware.model, "RE365")
         self.assertEqual(firmware.hardware_version, "RE365 v1.0")
         self.assertEqual(firmware.firmware_version, "1.0.4")
 
+    def test_get_firmware_model_falls_back_to_cached_model(self):
+        self.router._model = "RE365"
+        with patch.object(self.router, "_read_data", return_value={
+            "hardware_version": "RE365 v1.0",
+            "firmware_version": "1.0.4",
+        }):
+            firmware = self.router.get_firmware()
+        self.assertEqual(firmware.model, "RE365")
+
     def test_get_firmware_missing_field(self):
         with (
-            patch.object(self.router, "authorize"),
             patch.object(self.router, "_read_data", return_value={
                 "model": "RE365",
                 "hardware_version": "RE365 v1.0",
