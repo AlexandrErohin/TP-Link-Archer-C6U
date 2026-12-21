@@ -24,6 +24,7 @@ from tplinkrouterc6u.client.wdr import TplinkWDRRouter
 from tplinkrouterc6u.client.r import TPLinkRClient
 from tplinkrouterc6u.client.re330 import TplinkRE330Router
 from tplinkrouterc6u.client.re365 import TplinkRE365Router
+from tplinkrouterc6u.client.wa850re import TplinkWA850RERouter
 from tplinkrouterc6u.client.deco_e4r import TplinkDecoE4RRouter
 from tplinkrouterc6u.client.deco_sg import TplinkDecoSGRouter
 from tplinkrouterc6u.client.halo_h50g import TplinkHaloH50GRouter
