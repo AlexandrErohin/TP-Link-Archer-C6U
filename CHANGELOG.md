@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **EX:** `get_status()` keeps EasyMesh client fallback and UI page retries after they have already returned data. A later empty host table, missing association block, or dropped association request no longer latches those paths off for the rest of the client lifetime (VX800v). The first conclusive miss still latches so firmwares without the OIDs (EX920) are not re-probed every poll; timeout / connection error / `ClientError` on the association probe are retried. The same proven-path rule applies to `get_ipv4_reservations()` and `get_ipv4_dhcp_leases()` page retries. ([#293](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/293)).
 - **C6U / SG / AX72 / V1_11 / C5400X / C1200:** `get_mesh_nodes()` / `get_mesh_clients()` keep known EasyMesh/OneMesh support after a later timeout or `ClientError`. The first failed probe still returns `[]` and latches that form off until a new client; a successful empty EasyMesh list still skips OneMesh. `request()` raises `SessionExpired` when the router reports `errorcode=timeout`, so session expiry does not decide mesh support. After known support, scan errors propagate. ([#304](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/304)).
 
 ## [5.47.0] - 2026-12-18
