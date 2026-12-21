@@ -102,7 +102,6 @@ def _client_list():
 class TestTplinkDecoE4RRouter(TestCase):
     def test_security_encode_is_deterministic(self):
         client = TplinkDecoE4RRouterTest('', '')
-        # (ord('A')^ord('x'))=57 -> 57%16=9 ; (ord('B')^ord('y'))=59 -> 59%16=11
         self.assertEqual(client._security_encode('AB', 'xy', '0123456789abcdef'), '9b')
 
     def test_authorize_sequence_and_token(self):

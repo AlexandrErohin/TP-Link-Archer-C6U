@@ -312,7 +312,6 @@ class TestTPLinkC1200Client(TestCase):
             "access_devices_wireless_guest": [client_entry(6, "2.4G"), client_entry(7, "5G_2")],
         }
 
-        # Without a Status: fetches via get_status()
         bands = client.get_clients_per_band()
         self.assertEqual((bands.wired, bands.wifi_2g, bands.wifi_5g, bands.wifi_5g_2), (1, 2, 1, 3))
         self.assertEqual(client.paths.count("admin/status?form=all&operation=read"), 1)
@@ -329,7 +328,7 @@ class TestTPLinkC1200Client(TestCase):
         self.assertEqual(types["client6"], Connection.GUEST_2G)
         self.assertEqual(types["client7"], Connection.GUEST_5G_2)
 
-        # Without a second 5 GHz band there is no count for it
+        # Dual-band models omit wifi_5g_2_enable; the extra-band count must stay None.
         client.status_data = {"lan_macaddr": "06-E6-97-9E-23-F5", "access_devices_wireless_host": [
             client_entry(2, "2.4G"), client_entry(3, "5G")]}
         bands = client.get_clients_per_band()
@@ -361,16 +360,14 @@ class TestTPLinkC1200Client(TestCase):
         self.assertEqual(traffic.download_today, 1000)
         self.assertEqual(traffic.upload_today, 100)
 
-        # Fewer days counted than slots: only those
+        # tick counts the days so far; extra slots must not appear as empty days.
         client.response = dict(client.response, tick=2)
         self.assertEqual(client.get_daily_traffic().downloads, [1000, 1001])
 
-        # Before the first day is counted the chart shows 0 for today
         client.response = dict(client.response, tick=0)
         traffic = client.get_daily_traffic()
         self.assertEqual((traffic.downloads, traffic.uploads), ([0], [0]))
 
-        # Missing fields: None, never an error
         client.response = {"data": [{"ups": 5}, "x"]}
         traffic = client.get_daily_traffic()
         self.assertEqual(traffic.downloads, [None, None])
@@ -1244,7 +1241,6 @@ class TestTPLinkC1200Client(TestCase):
         self.assertIsNone(networks["guest_5g"].ssid)
         self.assertIsNone(networks["guest_5g"].enable)
 
-        # Prefixed keys (multi-form answer) are read too
         client.responses = {"wireless_5g_2": {"wireless_5g_2_ssid": "MyNetwork", "wireless_5g_2_enable": "off",
                                               "wireless_5g_2_current_channel": "149"}}
         networks = client.get_wifi_networks()
@@ -1252,7 +1248,6 @@ class TestTPLinkC1200Client(TestCase):
         self.assertEqual((networks["wireless_5g_2"].ssid, networks["wireless_5g_2"].enable), ("MyNetwork", False))
         self.assertEqual(networks["wireless_5g_2"].current_channel, 149)
 
-        # Nothing could be read: the error goes up
         client.responses = {}
         with self.assertRaises(ClientException):
             client.get_wifi_networks()
@@ -1337,7 +1332,7 @@ class TestTPLinkC1200Client(TestCase):
                                      WifiOffPeriod(start=0, end=24, days=[])])
         self.assertEqual(client.writes[-1], {"operation": "write", "list": '["sun,sat:[22,6]","eve:[0,24]"]'})
 
-        # The first period changes, the others stay
+        # The firmware replaces the whole list, so later periods must be rewritten.
         client.set_wifi_off_period(start=22)
         self.assertEqual(client.writes[-1]["list"], '["eve:[22,7]","mon,tue:[1,2]"]')
         client.set_wifi_off_period(end=6, days=["mon", "fri"])
@@ -1345,7 +1340,7 @@ class TestTPLinkC1200Client(TestCase):
         client.remove_wifi_off_period()
         self.assertEqual(client.writes[-1]["list"], '["mon,tue:[1,2]"]')
 
-        # With none yet, a new one starts at 23 -> 7, every day
+        # Empty schedule uses the web UI default 23 -> 7 every day.
         client.schedule = {"enable": "off", "list": {}}
         client.set_wifi_off_period(days=["sun", "sat"])
         self.assertEqual(client.writes[-1]["list"], '["sun,sat:[23,7]"]')
@@ -1710,7 +1705,7 @@ class TestTPLinkC1200Login(TestCase):
 
         self.assertEqual(client._stok, 'abc123')
         self.assertTrue(client._pkcs1)
-        # 403 + zero-padding fail + PKCS#1 success
+        # A 403 on the first login must not skip the PKCS#1 retry after the zero-padding attempt.
         self.assertEqual(router.logins, 3)
         self.assertGreaterEqual(router.pwd_reads, 2)
 

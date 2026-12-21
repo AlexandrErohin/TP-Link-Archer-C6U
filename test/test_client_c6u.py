@@ -1995,7 +1995,6 @@ class TestTPLinkClient(TestCase):
         client, calls = self._reservation_router([])
         result = client.add_ipv4_reservation('02:00:00:00:00:16', '10.0.0.116', 'auto')
         self.assertIsNone(result)
-        # load (pre-check) -> insert -> load (verify)
         self.assertEqual(len(calls), 3)
         check_url, check_data = calls[1]
         self.assertEqual(check_url, 'admin/dhcps?form=reservation')
@@ -2057,7 +2056,6 @@ class TestTPLinkClient(TestCase):
         ])
         result = client.update_ipv4_reservation('2e:6b:b3:ec:42:40', macaddr='aa:60:27:17:8d:45')
 
-        # load -> update -> load (verify)
         self.assertEqual(len(calls), 3)
         path, data = calls[1]
         self.assertEqual(path, 'admin/dhcps?form=reservation')
@@ -2093,7 +2091,6 @@ class TestTPLinkClient(TestCase):
         client, _ = self._reservation_router(rows)
         with self.assertRaises(ClientException):
             client.update_ipv4_reservation('00:11:22:33:44:55', ipaddr='10.0.0.1')
-        # MAC or IP already used by another row
         with self.assertRaises(ClientException):
             client.update_ipv4_reservation('02-00-00-00-00-16', macaddr='02-00-00-00-00-17')
         with self.assertRaises(ClientException):
@@ -2121,7 +2118,6 @@ class TestTPLinkClient(TestCase):
         ])
         client.delete_ipv4_reservation('AA-BB-CC-DD-EE-FF')
 
-        # load -> remove -> load (verify)
         self.assertEqual(len(calls), 3)
         load_path, load_data = calls[0]
         self.assertIn('form=reservation', load_path)
@@ -2303,7 +2299,7 @@ class TestTPLinkClient(TestCase):
         client, calls, state = self._access_control_router([])
         client.block_device('02:00:00:00:00:01', 'pr-test')
 
-        # load (pre-check) -> insert -> load (verify); never the enable or mode forms.
+        # block_device must not flip Access Control enable/mode.
         self.assertEqual([path for path, _ in calls], ['admin/access_control?form=black_list'] * 3)
         body = dict(parse_qsl(calls[1][1]))
         self.assertEqual(body['operation'], 'insert')
@@ -2360,7 +2356,7 @@ class TestTPLinkClient(TestCase):
         ])
         client.unblock_device('02:00:00:00:00:01')
 
-        # load -> remove -> load (verify); never the enable or mode forms.
+        # unblock_device must not flip Access Control enable/mode.
         self.assertEqual([path for path, _ in calls], ['admin/access_control?form=black_list'] * 3)
         body = dict(parse_qsl(calls[1][1]))
         self.assertEqual(body['operation'], 'remove')
@@ -3374,7 +3370,7 @@ class TestTPLinkClient(TestCase):
                 if path == 'admin/status?form=all&operation=read':
                     return loads(response_status)['data']
                 elif path == 'admin/wireless?form=statistics':
-                    # Simulate the error that occurs when WiFi is disabled
+                    # Disabled Wi-Fi makes this form fail; get_status must keep the rest of the snapshot.
                     from tplinkrouterc6u.common.exception import ClientError
                     raise ClientError('TplinkRouter - An unknown response - Expecting value: line 1 column 1 (char 0)')
                 raise ClientException()
@@ -3382,7 +3378,6 @@ class TestTPLinkClient(TestCase):
         client = TPLinkRouterTest('', '')
         result = client.get_status()
 
-        # Should complete successfully without crashing
         self.assertIsInstance(result, Status)
         self.assertEqual(result.wan_macaddr, '06-E6-97-9E-23-F6')
         self.assertEqual(result.lan_macaddr, '06-E6-97-9E-23-F5')
@@ -3395,7 +3390,6 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.clients_total, 1)
         self.assertEqual(result.wifi_2g_enable, False)
         self.assertEqual(result.wifi_5g_enable, False)
-        # Devices list should only contain wired devices
         self.assertEqual(len(result.devices), 1)
         self.assertEqual(result.devices[0].type, Connection.WIRED)
         self.assertIsNone(client._easymesh)  # get_status no longer probes EasyMesh
@@ -3779,7 +3773,6 @@ class TestAuthMinimal(TestCase):
         self.client.ee = '010001'
 
     def test_prepare_data_signature_state(self):
-        # Verify conditional signature logic (True for login, False for active session)
         with patch.object(self.client._encryption, 'aes_encrypt', return_value='enc'), \
              patch.object(self.client._encryption, 'get_signature', return_value='sign') as mock_sign:
 
@@ -3802,7 +3795,6 @@ class TestWifiGeneric(TestCase):
 
     @patch('tplinkrouterc6u.client.c6u.post')
     def test_get_wifi(self, mock_post):
-        # Test generic Wi-Fi info retrieval for Guest 2G
         mock_data = {
             'enable': 'on',
             'ssid': 'Generic_Guest',
@@ -3820,7 +3812,6 @@ class TestWifiGeneric(TestCase):
 
     @patch('tplinkrouterc6u.client.c6u.post')
     def test_get_wifi_prefixed(self, mock_post):
-        # Test handling of prefixed keys (e.g. from 'all' form)
         mock_data = {
             'wireless_2g_enable': 'on',
             'wireless_2g_ssid': 'Host_2G'
@@ -3850,7 +3841,6 @@ class TestWifiGeneric(TestCase):
 
     @patch('tplinkrouterc6u.client.c6u.post')
     def test_set_wifi_enhanced(self, mock_post):
-        # Verify set_wifi still builds correct data strings
         with patch.object(self.client, 'request') as mock_request:
             self.client.set_wifi(
                 wifi=Connection.GUEST_2G,

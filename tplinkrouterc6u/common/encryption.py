@@ -137,44 +137,30 @@ class EncryptionWrapperMR:
         self._iv = iv
 
     def aes_encrypt(self, raw: str) -> str:
-        # pad to a multiple of 16 with pkcs7
         data_padded = pad(raw.encode('utf8'), 16, 'pkcs7')
-
-        # encrypt the body
         aes_encryptor = self._make_aes_cipher()
         encrypted_data_bytes = aes_encryptor.encrypt(data_padded)
-
-        # encode encrypted binary data to base64
         return b64encode(encrypted_data_bytes).decode('utf8')
 
     def aes_decrypt(self, data: str):
-        # decode base64 string
         encrypted_response_data = b64decode(data)
-
-        # decrypt the response using our AES key
         aes_decryptor = self._make_aes_cipher()
         response = aes_decryptor.decrypt(encrypted_response_data)
-
-        # unpad using pkcs7
         return unpad(response, 16, 'pkcs7').decode('utf8')
 
     def get_signature(self, seq: int, is_login: bool, hash: str, nn: str, ee: str) -> str:
         if is_login:
-            # on login we also send our AES key, which is subsequently
-            # used for E2E encrypted communication
-
+            # Login must carry the session AES key; later requests reuse it.
             sign_data = 'key={}&iv={}&h={}&s={}'.format(self._key, self._iv, hash, seq)
         else:
             sign_data = 'h={}&s={}'.format(hash, seq)
 
-        # set step based on whether PKCS padding is used
-        rsa_byte_len = len(nn) // 2  # hexlen / 2 * 8 / 8
+        rsa_byte_len = len(nn) // 2
+        # PKCS#1 v1.5 reserves 11 bytes; raw RSA uses the full modulus.
         step = (rsa_byte_len - 11) if self.RSA_USE_PKCS_V1_5 else rsa_byte_len
 
-        # encrypt the signature using the RSA public key
         rsa_key = self._make_rsa_pub_key(nn, ee)
 
-        # make the PKCS#1 v1.5 cipher
         if self.RSA_USE_PKCS_V1_5:
             rsa = PKCS1_v1_5.new(rsa_key)
 
@@ -185,27 +171,19 @@ class EncryptionWrapperMR:
             sign_data_bin = sign_data[pos: pos + step].encode('utf8')
 
             if self.RSA_USE_PKCS_V1_5:
-                # encrypt using the PKCS#1 v1.5 padding
                 enc = rsa.encrypt(sign_data_bin)
             else:
-                # encrypt using NOPADDING
-                # ... pad the end with zero bytes
+                # Raw RSA: zero-pad to the modulus, matching the web UI nopadding path.
                 while len(sign_data_bin) < step:
                     sign_data_bin = sign_data_bin + b'\0'
 
-                # step 3a (OS2IP)
                 em_int = bytes_to_long(sign_data_bin)
-
-                # step 3b (RSAEP)
                 m_int = rsa_key._encrypt(em_int)
-
-                # step 3c (I2OSP)
                 enc = long_to_bytes(m_int, 1)
 
-            # hexlify to string
             enc_str = hexlify(enc).decode('utf8')
 
-            # pad the start with '0' hex char
+            # Firmware expects a fixed-width hex block per RSA chunk.
             while len(enc_str) < rsa_byte_len * 2:
                 enc_str = '0' + enc_str
 
@@ -219,9 +197,6 @@ class EncryptionWrapperMR:
 
     @staticmethod
     def _make_rsa_pub_key(nn: str, ee: str):
-        '''
-        Makes a new RSA pub key from tuple (n, e)
-        '''
         n = int('0x' + nn, 16)
         e = int('0x' + ee, 16)
         return RSA.construct((n, e))
@@ -234,7 +209,7 @@ class EncryptionWrapperMRGCM:
     # Must not be combined with RSA_USE_PKCS_V1_5.
     RSA_USE_OAEP = False
     AES_KEY_LEN = 128 // 8
-    AES_IV_LEN = 12  # previously 16
+    AES_IV_LEN = 12  # GCM nonce; CBC wrappers use a 16-byte IV
 
     def __init__(self) -> None:
         ts = str(round(time() * 1000))
@@ -249,42 +224,31 @@ class EncryptionWrapperMRGCM:
         self._iv = iv
 
     def aes_encrypt(self, raw: str) -> tuple[str, str]:
-        # not sure what the padding was for here:
-        # data_padded = pad(raw.encode('utf8'), 16, 'pkcs7')
-
-        # encrypt the body
+        # GCM has no PKCS#7 padding; the firmware expects raw UTF-8.
         aes_encryptor = self._make_aes_cipher()
         encrypted_data_bytes, tag = aes_encryptor.encrypt_and_digest(raw.encode('utf-8'))
         return (
-            b64encode(encrypted_data_bytes).decode(),  # router expects b64 ciphertext
-            b64encode(tag).decode()  # router expects b64 tag (this is new)
+            b64encode(encrypted_data_bytes).decode(),  # firmware expects base64 ciphertext
+            b64encode(tag).decode()  # GCM tag is a separate base64 field
         )
 
     def aes_decrypt(self, data: str):
-        # decode base64 string
-        tag = b64decode(data[-24:])  # last 24 characters are the tag
+        tag = b64decode(data[-24:])  # 16-byte GCM tag encodes to 24 base64 chars
         encrypted_response_data = b64decode(data[:-24])
-        # decrypt the response using our AES key
         aes_decryptor = self._make_aes_cipher()
         response = aes_decryptor.decrypt_and_verify(encrypted_response_data, tag)
-
-        # not sure what unpad did here before:
-        # return unpad(response, 16, 'pkcs7').decode('utf8')
         return response.decode('utf8')
 
     def get_signature(self, seq: int, is_login: bool, hash: str, nn: str, ee: str) -> str:
         if is_login:
-            # on login we also send our AES key, which is subsequently
-            # used for E2E encrypted communication
-            # key and iv now base64 not like before
+            # Login must carry the session AES key; GCM sends key/iv as base64, unlike CBC.
             key = b64encode(self._key.encode('utf-8')).decode()
             iv = b64encode(self._iv.encode('utf-8')).decode()
             sign_data = 'key={}&iv={}&h={}&s={}'.format(key, iv, hash, seq)
         else:
             sign_data = 'h={}&s={}'.format(hash, seq)
 
-        # set step based on whether PKCS / OAEP padding is used
-        rsa_byte_len = len(nn) // 2  # hexlen / 2 * 8 / 8
+        rsa_byte_len = len(nn) // 2
         if self.RSA_USE_OAEP:
             # OAEP (SHA-1) overhead is 2*hLen+2; on a 512-bit key this yields
             # 22-byte chunks (5 blocks / 640 hex for a typical login sign_data).
@@ -294,7 +258,6 @@ class EncryptionWrapperMRGCM:
         else:
             step = rsa_byte_len
 
-        # encrypt the signature using the RSA public key
         rsa_key = self._make_rsa_pub_key(nn, ee)
 
         if self.RSA_USE_OAEP:
@@ -313,24 +276,17 @@ class EncryptionWrapperMRGCM:
             if self.RSA_USE_OAEP or self.RSA_USE_PKCS_V1_5:
                 enc = rsa.encrypt(sign_data_bin)
             else:
-                # encrypt using NOPADDING
-                # ... pad the end with zero bytes
+                # Raw RSA: zero-pad to the modulus, matching the web UI nopadding path.
                 while len(sign_data_bin) < step:
                     sign_data_bin = sign_data_bin + b'\0'
 
-                # step 3a (OS2IP)
                 em_int = bytes_to_long(sign_data_bin)
-
-                # step 3b (RSAEP)
                 m_int = rsa_key._encrypt(em_int)
-
-                # step 3c (I2OSP)
                 enc = long_to_bytes(m_int, 1)
 
-            # hexlify to string
             enc_str = hexlify(enc).decode('utf8')
 
-            # pad the start with '0' hex char
+            # Firmware expects a fixed-width hex block per RSA chunk.
             while len(enc_str) < rsa_byte_len * 2:
                 enc_str = '0' + enc_str
 
@@ -340,14 +296,10 @@ class EncryptionWrapperMRGCM:
         return signature
 
     def _make_aes_cipher(self) -> AES:
-        # consider renaming _iv to _nonce
         return AES.new(self._key.encode('utf-8'), AES.MODE_GCM, nonce=self._iv.encode('utf-8'))
 
     @staticmethod
     def _make_rsa_pub_key(nn: str, ee: str):
-        '''
-        Makes a new RSA pub key from tuple (n, e)
-        '''
         n = int('0x' + nn, 16)
         e = int('0x' + ee, 16)
         return RSA.construct((n, e))
@@ -404,8 +356,7 @@ class EncryptionWrapperMRECC:
 
     def get_signature(self, seq: int, is_login: bool, hash: str, ecc_pub_hex: str, hmac_hex: str) -> str:
         if is_login:
-            # on login we also send our AES key, which is subsequently
-            # used for E2E encrypted communication
+            # Login must carry the session AES key; later requests reuse it.
             sign_data = 'key={}&iv={}&h={}&s={}'.format(self._key, self._iv, hash, seq)
         else:
             sign_data = 'h={}&s={}'.format(hash, seq)

@@ -17,7 +17,7 @@ class TplinkVR1200vRouter(ConfigBackupMixin, TPLinkEXClient):
 
         self._nn, self._ee, self._seq = self._req_rsa_key()
 
-        # Custom login because VR1200v returns unencrypted $.ret=0; and standard _req_login crashes on it
+        # VR1200v returns unencrypted $.ret=0; the standard _req_login decrypt path crashes on it.
         login_data = ('{"data":{"UserName":"%s","Passwd":"%s","Action": "1","stack":"0,0,0,0,0,0",'
                       '"pstack":"0,0,0,0,0,0"},"operation":"cgi","oid":"/cgi/login"}') % (
             b64encode(bytes(self.username, "utf-8")).decode("utf-8"),
@@ -30,7 +30,7 @@ class TplinkVR1200vRouter(ConfigBackupMixin, TPLinkEXClient):
 
         (code, response) = self._request(url, data_str=request_data)
 
-        # Try to parse it directly first, as VR1200v returns $.ret=0; directly
+        # Login may return plaintext $.ret=0; before any AES body is present.
         ret_code = None
         if "$.ret=" in response:
             ret_code = self._parse_ret_val(response)
@@ -44,7 +44,7 @@ class TplinkVR1200vRouter(ConfigBackupMixin, TPLinkEXClient):
         self._token = self._req_token()
         self._authorized_at = datetime.now()
 
-        # Override hash for subsequent requests: VR1200v uses MD5(username + token)
+        # Subsequent requests hash MD5(username + token), not the login password hash.
         self._hash = md5(f"{self.username}{self._token}".encode('utf-8')).hexdigest()
 
     def _request(self, url, method='POST', data_str=None, encrypt=False, is_login=False):
@@ -53,7 +53,7 @@ class TplinkVR1200vRouter(ConfigBackupMixin, TPLinkEXClient):
         """
         headers = self.HEADERS.copy()
 
-        # add referer to request headers, MUST HAVE trailing slash for VR1200v
+        # Firmware rejects Referer without a trailing slash.
         headers['Referer'] = f"{self.host}/"
 
         if self._token is not None:

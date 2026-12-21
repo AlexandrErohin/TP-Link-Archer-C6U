@@ -226,7 +226,6 @@ class TestTPLinkCPE210Client(TestCase):
         self.assertEqual(status.clients_total, 1)
         self.assertEqual(status.wifi_clients_total, 1)
 
-        # Expect station device + interface device.
         self.assertEqual(len(status.devices), 2)
         iface = next(d for d in status.devices if d.hostname.startswith('IF:'))
         self.assertFalse(iface.active)
@@ -271,7 +270,7 @@ class TestTPLinkCPE210Client(TestCase):
         client._get_data = __import__('unittest.mock', fromlist=['Mock']).Mock(side_effect=fake_get_data)
 
         status = client.get_status()
-        # Should not raise; lan_macaddr may be None or 'None'
+        # Missing MAC must not raise; callers may see None.
         _ = status.lan_macaddr
 
 

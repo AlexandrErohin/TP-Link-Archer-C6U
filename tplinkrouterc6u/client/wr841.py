@@ -54,7 +54,6 @@ class TPLinkWR841NClient(TPLinkC50Client):
 
     def authorize(self) -> None:
         """Override to perform GET / before login — required by TL-WR841N."""
-        # Start with a clean HTTP session
         self._session = Session()
         if not self._verify_ssl:
             self._session.verify = False
@@ -72,7 +71,6 @@ class TPLinkWR841NClient(TPLinkC50Client):
             verify=self._verify_ssl,
         )
 
-        # Now proceed with the standard C50 login flow
         nn, ee, seq = self._fetch_rsa_key()
 
         ts = str(round(time() * 1000))
@@ -137,7 +135,7 @@ class TPLinkWR841NClient(TPLinkC50Client):
                 f"{self.ROUTER_NAME} - Login failed. Error code: {ret_code}"
             )
 
-        # Post-login GET / to complete session initialisation.
+        # Without this GET /, /cgi_gdpr data requests are rejected after login.
         self._session.get(
             self.host + "/",
             headers={

@@ -68,14 +68,11 @@ class TplinkRE330RouterTest(TplinkRE330Router):
 
     def request(self, code: int, asyn: int, use_token: bool = False, data: str = None) -> dict | None:
 
-        # Responses
         if code == 2 and (asyn == 0 or asyn == 1):
             if use_token is False:
                 if data == '50|1,0,0':
-                    # Supports
                     return ResponseMock(self.response, 200)
                 else:
-                    # Authorization
                     return ResponseMock('blabla\r\nblabla\r\nblabla\r\nauthinfo1\r\nauthinfo2')
             elif use_token is True:
                 return ResponseMock(self.response)
@@ -83,7 +80,6 @@ class TplinkRE330RouterTest(TplinkRE330Router):
             return ResponseMock(self.response if self.response else '00000')
         if code == 7 and asyn == 1:
             if use_token is False:
-                # Authorization
                 return ResponseMock('00007\r\n00004\r\n00002\r\n'
                                     'BC97577E65233B3E1137C61091D64176C334E52AD78FFBDDABC826B685435E'
                                     '9D3DE83FE70C2AC62D6B13BD8EADA10B5623F9354DA0E99636A4F5519CA2DC2DC3\r\n'
@@ -92,11 +88,9 @@ class TplinkRE330RouterTest(TplinkRE330Router):
                 return ResponseMock('00000')
         elif code == 16 and asyn == 0:
             if use_token is False:
-                # Authorization
                 return ResponseMock('00000\r\n010001\r\nBC97577E65233B3E1137C61091D64176C334E52AD78FFBDDABC826B685435E'
                                     '9D3DE83FE70C2AC62D6B13BD8EADA10B5623F9354DA0E99636A4F5519CA2DC2DC3\r\n12345656')
             elif use_token is True:
-                # Authorization
                 return ResponseMock('00000')
         elif code == 7 and asyn == 0:
             return ResponseMock('00000')
@@ -421,7 +415,6 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.bssid_5g, '03-00-00-00-00-12')
         self.assertEqual(status.bssid_5g_macaddress, EUI48('03-00-00-00-00-12'))
         self.assertEqual(status.upstream_node_id, 1001)
-        # Own radio identity.
         self.assertEqual(status.radio_mac_2g, '02-00-00-00-20-51')
         self.assertEqual(status.radio_mac_5g, '02-00-00-00-20-52')
         self.assertEqual(status.channel_2g, 3)
@@ -494,7 +487,6 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(status.rssi_2g, -62)
         self.assertEqual(status.rssi_5g, -52)
         self.assertEqual(status.internet_status, 'connected')
-        # Radio identity still works on older firmware.
         self.assertEqual(status.radio_mac_2g, '02-00-00-00-20-61')
         self.assertEqual(status.channel_5g, 153)
         # Uplink identity is reported by this firmware too (block 32).

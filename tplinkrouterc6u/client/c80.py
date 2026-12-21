@@ -143,11 +143,9 @@ class TplinkC80Router(AbstractRouter):
     def authorize(self) -> None:
         encoded_password = TplinkC80Router._encrypt_password(self.password)
 
-        # Get token encryption strings and encrypt the password
         response = self.request(2, 1)
         self._encryption.token = TplinkC80Router._encode_token(encoded_password, response)
 
-        # Get RSA exponent, modulus and sequence number
         response = self.request(16, 0, data='get')
 
         responseText = response.text.splitlines()
@@ -157,14 +155,13 @@ class TplinkC80Router(AbstractRouter):
         self._encryption.nn_rsa = responseText[2]
         self._encryption.seq = responseText[3]
 
-        # Encrypt AES string
         aes_string_encrypted = EncryptionWrapper.rsa_encrypt(self._encryption.aes._get_aes_string(),
                                                              self._encryption.nn_rsa,
                                                              self._encryption.ee_rsa)
 
-        # Register AES string for decryption on server side
+        # Without this set, later encrypted data posts are rejected.
         self.request(16, 0, True, data=f'set {aes_string_encrypted}')
-        # Some auth request, might be redundant
+        # Web UI always sends this after key registration; login fails on some units without it.
         response = self.request(7, 0, True)
 
     def logout(self) -> None:
@@ -840,7 +837,7 @@ class TplinkC80Router(AbstractRouter):
             url += f"&id={self._encryption.token}"
         try:
             response = self._session.post(url, data=data, timeout=self.timeout, verify=self._session.verify)
-            # Raises exception for 4XX/5XX status codes for all requests except 1st in authorize
+            # First authorize probe may see a non-2xx challenge; later calls must fail loudly.
             if not (code == 2 and asyn == 1 and use_token is False and data is None):
                 response.raise_for_status()
             return response

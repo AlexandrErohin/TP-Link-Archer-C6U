@@ -22,43 +22,33 @@ dataUrls = {
     "summary": "/StatusRpm.htm",
     "netWan": "/WanDynamicIpCfgRpm.htm?wan=0",
     "netLan": "/NetworkCfgRpm.htm",
-    # 'macClone': "",
-    # WIFI
     "dualBand": "/WlanBandRpm.htm",
-    # 2.4 Ghz"
     "w24settings": "/WlanNetworkRpm.htm",
     "w24wps": "/WpsCfgRpm.htm",
     "w24sec": "/WlanSecurityRpm.htm",
     "w24macflt": "/WlanMacFilterRpm.htm",
     "w24adv": "/WlanAdvRpm.htm",
     "w24stations": "/WlanStationRpm.htm?Page=1",
-    # 5.0 Ghz
     "w50settings": "/WlanNetworkRpm_5g.htm",
     "w50wps": "/WpsCfgRpm_5g.htm",
     "w50sec": "/WlanSecurityRpm_5g.htm",
     "w50macflt": "/WlanMacFilterRpm_5g.htm",
     "w50adv": "/WlanAdvRpm_5g.htm",
     "w50stations": "/WlanStationRpm_5g.htm?Page=1",
-    # Guest Network
     "wgsettings": "/GuestNetWirelessCfgRpm.htm",
     "wgshare": "/GuestNetUsbCfgRpm.htm",
-    # DHCP
     "dhcpconfig": "/LanDhcpServerRpm.htm",
     "dhcplease": "/AssignedIpAddrListRpm.htm",
     "dhcpreserve": "/FixMapCfgRpm.htm",
-    # Referer
     "defReferer": "/MenuRpm.htm",
-    # routing
     "sysroute": "/SysRouteTableRpm.htm",
     "portFwd": "/VirtualServerRpm.htm",
     "upnpFwd": "/UpnpCfgRpm.htm",
-    # Reboot
     "reboot": "/SysRebootHelpRpm.htm",
 }
 
 
 def defaultHeaders():
-    # default headers for all requests
     return {
         "Accept": "application/json, text/javascript, */*; q=0.01",
         "User-Agent": "TP-Link Scrapper",
@@ -147,7 +137,7 @@ class WDRRequest:
         if not self._headers_request:
             self._headers_request = defaultHeaders()
 
-        # add xtra headers: User-Agent, Authorization and Referer
+        # These pages reject requests without Referer, the scraper User-Agent, and Basic auth.
         self._headers_request["Referer"] = self.buildUrl("defReferer")
         self._headers_request["User-Agent"] = "TP-Link Scrapper"
         self._headers_request["Authorization"] = "Basic {}".format(self.credentials)
@@ -157,7 +147,7 @@ class WDRRequest:
         if section == "reboot":
             url = url + "?Reboot=Reboot"
 
-        # Always GET, so data always is a query
+        # This UI has no POST API; parameters go on the query string.
         if data:
             url = url + f"?{data}"
 
@@ -168,7 +158,7 @@ class WDRRequest:
             verify=self._verify_ssl,
         )
 
-        data = response.content  # better than .text  for later parsing
+        data = response.content  # HTML pages are not always valid UTF-8
         if response.ok:
             if ignore_response:
                 return None
@@ -195,7 +185,6 @@ class WDRRequest:
 
 
 class TplinkWDRRouter(AbstractRouter, WDRRequest):
-    # _smart_network = True
     _perf_status = False
 
     def __init__(
@@ -212,8 +201,7 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
         self.credentials = base64.b64encode(
             bytes(f"{self.username}:{self.password}", "utf8")
         ).decode("utf8")
-        # device data
-        self.status: Status = Status()  # {}
+        self.status: Status = Status()
         self.brand = "TP-Link"
         self.firmware: Firmware = {}
         self.hostname = ""
@@ -223,7 +211,7 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
         self.dhcpLeases: list[IPv4DHCPLease] = []
         self.connDevices: list[Device] = []
 
-    # N/A. WDR family has no session support , so no "logged" state
+    # HTTP Basic on every request; there is no login cookie to establish.
     def authorize(self) -> None:
         pass
 
@@ -269,8 +257,7 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
         self.request("reboot", "Reboot=Reboot", True)
 
     def set_wifi(self, wifi: Connection, enable: bool) -> None:
-        # main wifi cannot be activated / deactivated via software. Only by the phisical button
-        # Guest wifi can, but saved changes won't activate until next reboot
+        # Host radios are hardware-switch only. Guest writes persist only after reboot.
         if wifi == Connection.GUEST_2G:
             section = "wgsettings"
             query = "setNetworkMode=1"
@@ -373,7 +360,7 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
         self._parseSection(section, data)
 
     def _updateMultiSection(self, section: str) -> None:
-        # For sections with potentially more than one page
+        # Station and reservation tables paginate; one GET is not the full list.
         if section == "w24stations" or section == "w50stations":
             raw = self.request(section, "")
             data = self._parseRawHTML(raw)
@@ -422,8 +409,6 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
             self._parseSection(section, data)
 
         elif section == "portFwd":
-            # TODO
-            # self._parseSection(section, data)
             pass
 
     def _parseSection(self, section: str, data: dict) -> None:
@@ -444,8 +429,6 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
 
             self.ipv4status._wan_ipv4_netmask = get_ip(wanData[14] or "0.0.0.0")
             dns = ["0.0.0.0", "0.0.0.0"]
-            # self.ipv4status._wan_ipv4_pridns = '0.0.0.0'
-            # self.ipv4status._wan_ipv4_snddns = '0.0.0.0'
             if wanData[19] == "1":
                 dns[0] = wanData[20]
                 dns[1] = wanData[22]
@@ -456,16 +439,12 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
             self.hostname = wanData[26]
 
         elif section == "dualBand":
-            # TODO
             pass
         elif section == "w24settings" or section == "w50settings":
-            # TODO
             pass
         elif section == "w24sec" or section == "w50sec":
-            # TODO
             pass
         elif section == "w24adv" or section == "w50adv":
-            # TODO
             pass
         elif section == "w24stations" or section == "w50stations":
             listData = data["script1"]
@@ -487,16 +466,12 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
             self.status.guest_5g_enable = bool(int(guestData[3]))
 
         elif section == "wgshare":
-            # TODO
             pass
         elif section == "sysroute":
-            # TODO
             pass
         elif section == "portFwd":
-            # TODO
             pass
         elif section == "upnpFwd":
-            # TODO
             pass
         elif section == "dhcpconfig":
             cfg = data["script0"]
@@ -535,14 +510,13 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
                 )
                 self.dhcpLeases.append(item)
         elif section == "portFwd":
-            # TODO
             pass
 
     def _parseSummary(self, raw: str) -> None:
         data = self._parseRawHTML(raw)
         tFirm = data["script0"][6]
         tHard = data["script0"][7]
-        # WDR3600 v1 00000000
+        # Hardware string is "<model> <hw revision>", e.g. "WDR3600 v1 00000000".
         tModel = tHard.split(" ")
         self.firmware = Firmware(tHard, tModel[0], tFirm)
         self.status = Status()
@@ -652,9 +626,9 @@ class TplinkWDRRouter(AbstractRouter, WDRRequest):
         if len(lines) < 1:
             return []
         if lines[0] == "":
-            lines.pop(0)  # delete first line if empty
+            lines.pop(0)
         if lines[-1] == "":
-            lines.pop()  # delete last line if empty
+            lines.pop()
         lines.pop(0)
         lines.pop()
         result: str = ""

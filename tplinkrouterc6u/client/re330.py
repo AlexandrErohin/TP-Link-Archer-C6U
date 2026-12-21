@@ -58,7 +58,7 @@ class EncryptionState:
         self.token = ''
 
 
-# Note: This router doesn't support VPN and up/down speeds per device
+# VPN and per-device throughput are absent on this instruction-channel family.
 class TplinkRE330Router(AbstractRouter):
     DATA_REGEX = re.compile(r'id (\d+\|\d,\d,\d)\r\n(.*?)(?=\r\nid \d+\||$)', re.DOTALL)
 
@@ -76,7 +76,7 @@ class TplinkRE330Router(AbstractRouter):
         self._wlan_emesh = True
         self._repeater_status = True
         self.host = self.host.rstrip('/')
-        # Mandatory Referer header
+        # Firmware rejects requests without Referer.
         self._headers = {
             'Referer': self.host + '/'
         }
@@ -92,15 +92,12 @@ class TplinkRE330Router(AbstractRouter):
             return False
 
     def authorize(self) -> None:
-        # Init session and connexion
         self._init_session()
         encoded_password = TplinkRE330Router._encrypt_password(self.password)
 
-        # Get token encryption strings and encrypt the password
         response = self.request(7, 1)
         self._encryption.token = TplinkRE330Router._encode_token(encoded_password, response)
 
-        # Get RSA exponent, modulus and sequence number
         response = self.request(16, 0, data='get')
 
         responseText = response.text.splitlines()
@@ -110,13 +107,11 @@ class TplinkRE330Router(AbstractRouter):
         self._encryption.nn_rsa = responseText[2]
         self._encryption.seq = responseText[3]
 
-        # Encrypt AES string
         aes_string_encrypted = EncryptionWrapper.rsa_encrypt(self._encryption.aes._get_aes_string(),
                                                              self._encryption.nn_rsa,
                                                              self._encryption.ee_rsa)
-        # Mandatory intermediate request
+        # Login POST must precede AES registration; skipping it leaves the session unauthenticated.
         response = self.request(7, 0, True)
-        # Register AES string for decryption on server side
         self.request(16, 0, True, data=f'set {aes_string_encrypted}')
 
     def logout(self) -> None:
@@ -623,7 +618,7 @@ class TplinkRE330Router(AbstractRouter):
         try:
             response = self._session.post(url, data=data, timeout=self.timeout,
                                           verify=self._verify_ssl, headers=self._headers)
-            # Raises exception for 4XX/5XX status codes for all requests except 1st in authorize
+            # The first authorize challenge may be a non-2xx reply; later calls must fail loudly.
             if not (code == 7 and asyn == 1 and use_token is False and data is None):
                 response.raise_for_status()
             return response

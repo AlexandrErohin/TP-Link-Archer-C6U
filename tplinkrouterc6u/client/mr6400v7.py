@@ -36,7 +36,6 @@ class TPLinkMR6400v7Client(TPLinkMRClient):
             (code, response) = self._request(url)
             assert code == 200
 
-            # assert return code
             assert self._parse_ret_val(response) == self.HTTP_RET_OK
 
             json_data = loads(response)

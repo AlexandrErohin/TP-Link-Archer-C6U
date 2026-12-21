@@ -17,25 +17,18 @@ from tplinkrouterc6u.common.package_enum import Connection
 
 
 class TplinkC3200Router(TPLinkMR200Client):
-    # This is a session variable that will contain everything needed as soon as the router is connected.
-    #  - The "Referer" header which allows to be accepted by the CGI module.
-    # - the Authentification cookie
+    # CGI accepts the session only with Referer plus the Basic Authorization cookie.
     SESSION: requests.Session
 
-    # Possible retries limit
     REQUEST_RETRIES = 1
 
-    # Router name to be included in logs for example,
-    # or to be redefined by subclasses.
     ROUTER_NAME = "TP Link Router C3200"
 
-    # Connection method
     def supports(self) -> bool:
         if len(self.password) > 125:
             return False
 
         try:
-            # This method checks if we can recognize the router type.
             welcome_page = requests.get(self.host, timeout=self.timeout, verify=self._verify_ssl)
             if welcome_page and welcome_page.status_code == 200 and re.search("Archer", welcome_page.text):
                 return True
@@ -45,16 +38,12 @@ class TplinkC3200Router(TPLinkMR200Client):
         return False
 
     def authorize(self) -> None:
-
-        # ———————————————————————————————————————————
-        # Create the SESSION object and the authorization cookie
-        # ———————————————————————————————————————————
         self.SESSION = requests.Session()
         self.SESSION.verify = self._verify_ssl
 
         if self._logger:
             self._logger.debug("!")
-        # We need to extract the domain form the host to fill the cookie.
+        # Cookie domain must be the hostname; a URL with scheme is rejected.
         router_host = urlparse(self.host).hostname
         if not router_host:
             raise ValueError(f"{self.host} must contain a valid host, ex. http://192.168.168.1")
@@ -120,7 +109,6 @@ class TplinkC3200Router(TPLinkMR200Client):
 
         retry = 0
         while retry < self.REQUEST_RETRIES:
-            # send the request (SESSION.verify set in authorize())
             if method == 'POST':
                 r = self.SESSION.post(url, data=data_str, timeout=self.timeout)
             elif method == 'GET':
@@ -128,7 +116,7 @@ class TplinkC3200Router(TPLinkMR200Client):
             else:
                 raise Exception('Unsupported method ' + str(method))
 
-            # sometimes we get 500 here, not sure why... just retry the request
+            # This CGI stack intermittently answers 500/406; one retry usually succeeds.
             if (r.status_code not in [500, 406]
                     and '<title>500 Internal Server Error</title>' not in r.text
                     and '<title>406 Not Acceptable</title>' not in r.text):
@@ -139,8 +127,7 @@ class TplinkC3200Router(TPLinkMR200Client):
 
         return r.status_code, r.text
 
-    # Overriding the method since we have two 5G bands in the rooter.
-    # We manage both as one.
+    # HOST_5G / GUEST_5G toggle both 5 GHz radios together; the library API has one 5 GHz switch.
     def set_wifi(self, wifi: Connection, enable: bool) -> None:
         acts = []
 
@@ -154,7 +141,6 @@ class TplinkC3200Router(TPLinkMR200Client):
                         attrs=['enable={}'.format(int(enable))]),
                 ]
             case Connection.HOST_5G:
-                # We activate both 5G bands
                 acts = [
                     self.ActItem(
                         self.ActItem.SET,
@@ -191,11 +177,7 @@ class TplinkC3200Router(TPLinkMR200Client):
         self.req_act(acts)
 
     def reboot(self) -> None:
-        # CGI 7 et [ACT_REBOOT#0,0,0,0,0,0#0,0,0,0,0,0]0,0
-
         acts = [
             self.ActItem(self.ActItem.OP, 'ACT_REBOOT'),
         ]
         _, values = self.req_act(acts)
-
-        # print(values.keys())

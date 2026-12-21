@@ -342,7 +342,6 @@ class TestTplinkRE813XERouter(TestCase):
         self.assertEqual(status.wifi_clients_total, 0)
         self.assertFalse(client._perf_status)
         self.assertFalse(client._perf_ok)
-        # Second poll must not hit the unsupported endpoint again.
         client.get_status()
         self.assertEqual(performance.call_count, 1)
 

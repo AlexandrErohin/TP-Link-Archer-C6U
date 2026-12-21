@@ -341,7 +341,7 @@ class BlockedDevice:
 class AccessControlStatus:
     """Access Control switch (Archer C80 / C24, C6U / SG family)."""
     enable: bool
-    # 'blacklist' or 'whitelist'
+    # Firmware vocabulary: 'blacklist' or 'whitelist'
     mode: str
 
 

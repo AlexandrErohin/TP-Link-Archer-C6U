@@ -24,26 +24,20 @@ class TPLinkMR200Client(TPLinkMRClient):
     def authorize(self) -> None:
         self._get_params()
 
-        # Construct the RSA public key manually using modulus (n) and exponent (e)
         pub_key = RSA.construct((self._nn, self._ee))
-
-        # Create an RSA cipher with PKCS#1 v1.5 padding (same as rsa.encrypt)
         cipher = PKCS1_v1_5.new(pub_key)
 
-        # Encrypt username
         rsa_username = cipher.encrypt(self.username.encode("utf-8"))
         rsa_username_hex = hexlify(rsa_username).decode("utf-8")
 
-        # Encrypt password (after base64 encoding, as in your original code)
+        # This login path encrypts the base64 password, not the raw password.
         rsa_password = cipher.encrypt(base64.b64encode(self.password.encode("utf-8")))
         rsa_password_hex = hexlify(rsa_password).decode("utf-8")
 
-        # Send login request
         self.req.post(
             f'{self.host}/cgi/login?UserName={rsa_username_hex}&Passwd={rsa_password_hex}&Action=1&LoginStatus=0'
         )
 
-        # Try to extract token
         r = self.req.get(self.host)
         try:
             self.req.headers["TokenID"] = search(r'var token="(.*)";', r.text).group(1)
@@ -147,7 +141,7 @@ class TPLinkMR200Client(TPLinkMRClient):
                 act.oid,
                 act.stack,
                 act.pstack,
-                len(act_types) - 1,  # index, starts at 0
+                len(act_types) - 1,  # CGI act index is 0-based
                 len(act.attrs),
                 '\r\n'.join(act.attrs)
             ))
@@ -163,7 +157,6 @@ class TPLinkMR200Client(TPLinkMRClient):
                 self._logger.debug(error)
             raise ClientError(error)
 
-        # Convert Response to string for _merge_response
         result = self._merge_response(response.text)
 
         return response, result.get('0') if len(result) == 1 and result.get('0') else result

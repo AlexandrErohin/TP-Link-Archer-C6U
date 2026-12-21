@@ -288,14 +288,11 @@ class TplinkC80RouterTest(TplinkC80Router):
 
     def request(self, code: int, asyn: int, use_token: bool = False, data: str = None) -> dict | None:
 
-        # Responses
         if code == 2 and asyn == 1:
             if use_token is False:
                 if data == '0|1,0,0':
-                    # Supports
                     return ResponseMock(self.response, 200)
                 else:
-                    # Authorization
                     return ResponseMock('blabla\r\nblabla\r\nblabla\r\nauthinfo1\r\nauthinfo2')
             elif use_token is True:
                 return ResponseMock(self.response)
@@ -304,11 +301,9 @@ class TplinkC80RouterTest(TplinkC80Router):
             return ResponseMock(self.response if self.response else '00000')
         elif (code == 16 or code == 7) and asyn == 0:
             if use_token is False:
-                # Authorization
                 return ResponseMock('00000\r\n010001\r\nBC97577E65233B3E1137C61091D64176C334E52AD78FFBDDABC826B685435E'
                                     '9D3DE83FE70C2AC62D6B13BD8EADA10B5623F9354DA0E99636A4F5519CA2DC2DC3\r\n12345656')
             elif use_token is True:
-                # Authorization
                 return ResponseMock('00000')
 
         raise ClientException()
@@ -861,7 +856,6 @@ class TestTPLinkClient(TestCase):
         self.assertFalse(sent[0].startswith('sign='))
 
     def test_get_status_ewan_disconnected(self) -> None:
-        # WAN block 23 with status 0 → ewan_connected False
         status_down = STATUS_RESPONSE_TEXT.replace('status 1\r\ncode 0\r\nupTime 30814980',
                                                    'status 0\r\ncode 0\r\nupTime 30814980', 1)
         client = TplinkC80RouterTest('', '')

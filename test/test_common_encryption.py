@@ -113,7 +113,6 @@ class TestEncryptionWrapperMRGCMOAEP(TestCase):
         self.assertEqual(len(sign) % block_hex, 0)
         for i in range(0, len(sign), block_hex):
             block = bytes.fromhex(sign[i:i + block_hex])
-            # Must not raise ValueError (bad padding / decrypt failure)
             rsa.decrypt(block)
 
 

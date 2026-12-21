@@ -4,10 +4,6 @@ from unittest.mock import Mock, patch
 from tplinkrouterc6u.client.c50 import TPLinkC50Client
 from tplinkrouterc6u.common.exception import AuthorizeError, ClientException
 
-# ---------------------------------------------------------------------------
-# Shared test helpers
-# ---------------------------------------------------------------------------
-
 # Minimal 512-bit RSA key components (128 hex chars for nn).
 # Only used to exercise detection / sign-format logic --- actual crypto is mocked
 # wherever network calls would occur.
@@ -51,10 +47,6 @@ def _make_post_resp(status=200, text=""):
     m.iter_content = Mock(return_value=iter([text.encode()]))
     return m
 
-
-# ---------------------------------------------------------------------------
-# TPLinkC50Client --- authorize()
-# ---------------------------------------------------------------------------
 
 class TestTPLinkC50ClientAuthorize(TestCase):
     """
@@ -143,10 +135,6 @@ class TestTPLinkC50ClientAuthorize(TestCase):
         self.assertIsNone(c._login_seq)
         self.assertIsNone(c._token)
 
-
-# ---------------------------------------------------------------------------
-# TPLinkC50Client --- crypto helpers
-# ---------------------------------------------------------------------------
 
 class TestTPLinkC50ClientCrypto(TestCase):
 

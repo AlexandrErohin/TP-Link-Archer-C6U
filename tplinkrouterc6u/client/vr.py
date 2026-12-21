@@ -49,14 +49,13 @@ class TPLinkVRClient(TPLinkMRClientBase):
         if has_url_rsa_endpoint and is_VR:
             return True
         elif is_VR:
-            # check if lib.js is present. If response code is 200, it is okay. Check if self._url_rsa_key is present
+            # Some VR pages omit getGDPRParm; the GDPR client is usable only if lib.js names it.
             try:
                 status_code, response = self._request("{}/js/lib.js".format(self.host), method='GET')
             except Exception as e:
                 if self._logger is not None:
                     self._logger.error("Error while checking if lib.js is present in modem: {}".format(e))
 
-                # if lib.js is not present, return False. Are API not compatible to this class?
                 return False
 
             if status_code == HTTPStatus.OK:
@@ -64,7 +63,6 @@ class TPLinkVRClient(TPLinkMRClientBase):
 
             return is_VR and has_url_rsa_endpoint
         else:
-            # modem is not VR
             return False
 
     def logout(self) -> None:
@@ -90,9 +88,8 @@ class TPLinkVRClient(TPLinkMRClientBase):
         Example session token (set as a cookie):
             {'JSESSIONID': '4d786fede0164d7613411c7b6ec61e'}
         '''
-        # self.password to base64 string
+        # VR login sends the password as base64, not RSA/AES like later GDPR requests.
         base64pwd = base64.b64encode(self.password.encode('utf-8')).decode('utf-8')
-#        sign, data = self._prepare_data(self.username + '\n' + str(base64pwd), True)
 
         data_list = []
         data_list.append("UserName={}".format(self.username))
@@ -118,7 +115,6 @@ class TPLinkVRClient(TPLinkMRClientBase):
                 self._logger.debug(error)
             raise ClientException(error)
 
-        # unknown error
         error = 'TplinkRouter - VR - Login failed. Unknown error code: {}'.format(ret_code)
         if self._logger:
             self._logger.debug(error)

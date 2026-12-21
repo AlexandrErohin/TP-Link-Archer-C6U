@@ -45,10 +45,8 @@ class TPLinkC50Client(TPLinkMRClient):
 
     ROUTER_NAME = "TP-Link Archer C50"
 
-    # RSA key size: 512-bit → 64 bytes → 128 hex chars
-    _RSA_KEY_HEX_LEN = 128
-    # PKCS#1 v1.5 max plaintext per block: 64 - 11 = 53 bytes
-    _RSA_CHUNK = 53
+    _RSA_KEY_HEX_LEN = 128  # 512-bit modulus
+    _RSA_CHUNK = 53  # PKCS#1 v1.5 max plaintext: 64 - 11
 
     def __init__(
         self,
@@ -64,16 +62,11 @@ class TPLinkC50Client(TPLinkMRClient):
         if not self._verify_ssl:
             self._session.verify = False
 
-        # Established during authorize(); reused for all subsequent requests
         self._aes_key: Optional[str] = None
         self._aes_iv: Optional[str] = None
         self._login_nn: Optional[str] = None
         self._login_ee: Optional[str] = None
         self._login_seq: Optional[int] = None
-
-    # ------------------------------------------------------------------
-    # Detection
-    # ------------------------------------------------------------------
 
     def supports(self) -> bool:
         try:
@@ -84,13 +77,8 @@ class TPLinkC50Client(TPLinkMRClient):
 
         return False
 
-    # ------------------------------------------------------------------
-    # Auth
-    # ------------------------------------------------------------------
-
     def authorize(self) -> None:
-        # Start with a clean HTTP session so stale cookies from a previous
-        # login do not interfere.
+        # A leftover cookie from a previous login makes /cgi_gdpr reject the new session.
         self._session = Session()
         if not self._verify_ssl:
             self._session.verify = False
@@ -177,7 +165,7 @@ class TPLinkC50Client(TPLinkMRClient):
         self._login_seq = seq
         self._aes_key = aes_key
         self._aes_iv = aes_iv
-        self._token = "c50_session"  # sentinel so base-class guards pass
+        self._token = "c50_session"  # MR base treats a missing token as logged out
         self._authorized_at = datetime.now()
 
     def logout(self) -> None:
@@ -190,10 +178,6 @@ class TPLinkC50Client(TPLinkMRClient):
 
     def get_lte_serving_cells(self) -> list[ServingCell]:
         raise NotImplementedError(f'{self.ROUTER_NAME} does not support get_lte_serving_cells')
-
-    # ------------------------------------------------------------------
-    # Request layer
-    # ------------------------------------------------------------------
 
     def req_act(self, acts: list):
         """Send a CGI action list via the GDPR-encrypted endpoint."""
@@ -244,10 +228,6 @@ class TPLinkC50Client(TPLinkMRClient):
 
         result = self._merge_response(decrypted)
         return decrypted, result.get("0") if len(result) == 1 and result.get("0") else result
-
-    # ------------------------------------------------------------------
-    # Crypto helpers
-    # ------------------------------------------------------------------
 
     def _fetch_rsa_key(self) -> tuple[str, str, int]:
         """Fetch nn, ee, seq from /cgi/getParm."""

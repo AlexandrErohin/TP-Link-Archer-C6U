@@ -20,8 +20,6 @@ class TestTPLinkClientV1_11(TestTPLinkClient):
     pptpd_config_path = 'admin/pptpd?form=config&operation=read'
     vpn_uses_data_param = False
 
-    # V1_11-specific tests only
-
     def test_supports_password_too_long(self) -> None:
         long_password = 'a' * 126
         client = TplinkRouterV1_11('http://192.168.0.1', long_password)

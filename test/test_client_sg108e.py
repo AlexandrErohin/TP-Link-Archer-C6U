@@ -147,7 +147,6 @@ class TestTPLinkSG108EClient(TestCase):
         client._session.get.side_effect = _get
 
         ipv4 = client.get_ipv4_status()
-        # EUI48 stringifies with hyphens in this project.
         self.assertEqual(ipv4.lan_macaddr.lower(), '02-00-00-00-00-01')
 
     def test_get_status_aggregates_port_link_counts(self) -> None:
@@ -168,7 +167,7 @@ class TestTPLinkSG108EClient(TestCase):
 
         status = client.get_status()
         self.assertEqual(status.wired_total, 8)
-        # 7 ports link-up (one is down), disabled port ignored.
+        # Disabled ports are excluded from the link-up count.
         self.assertEqual(status.clients_total, 6)
         self.assertIsNone(status.lan_macaddr)
         self.assertIsNone(status.lan_ipv4_addr)
@@ -187,7 +186,6 @@ class TestTPLinkSG108EClient(TestCase):
         client.ip_settings = Mock(return_value={})
 
         status = client.get_status()
-        # EUI48 stringifies with hyphens in this project.
         self.assertEqual(status.lan_macaddr.lower(), '02-00-00-00-00-01')
         self.assertIsNone(status.lan_ipv4_addr)
 

@@ -27,7 +27,6 @@ from tplinkrouterc6u.common.encryption import EncryptionWrapperMRGCMOAEP
 from tplinkrouterc6u.client.mr import TPLinkMRClientBase, TPLinkMRClientBaseGCM
 
 
-# Class for EX series routers which supports old firmwares with AES cipher CBC mode
 class TPLinkEXClient(TPLinkMRClientBase):
     CLIENT_TYPES = {
         0: Connection.WIRED,
@@ -37,7 +36,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
         4: Connection.GUEST_5G,  # Also 5G for multi ssid
         5: Connection.HOST_6G,
         6: Connection.GUEST_6G,  # Also 6G for multi ssid
-        # 7 was not found
+        # Firmware index 7 was never observed; leave it unmapped.
         8: Connection.IOT_2G,
         9: Connection.IOT_5G,
         10: Connection.HOST_MLO,
@@ -209,7 +208,7 @@ class TPLinkEXClient(TPLinkMRClientBase):
             _, values = self.req_act([
                 self.ActItem(self.ActItem.GL, 'DEV2_ADT_WAN', attrs=list(attrs) + self._WAN_DETAIL_ATTRS),
             ])
-            # values is [data]; data None means the firmware omitted the payload
+            # data None means the firmware omitted the payload
             if values and values[0] is not None:
                 return values[0]
             self._wan_detail_support = False
@@ -937,7 +936,6 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 None,
             )
             if active_serving_cell is not None:
-                # Per-RAT signal from DEV2_LTE_SERVING_CELL_INFO
                 status.sig_level = int(active_serving_cell['signalStrength'])
                 status.rsrp = int(active_serving_cell['SSRSRP'])
                 status.rsrq = int(active_serving_cell['SSRSRQ'])
@@ -1098,7 +1096,6 @@ class TPLinkEXClient(TPLinkMRClientBase):
         (code, response) = self._request(url, data_str=request_data)
         response = self._encryption.aes_decrypt(response)
 
-        # parse and match return code
         ret_code = self._parse_ret_val(response)
         error = ''
         if ret_code == self.HTTP_ERR_USER_PWD_NOT_CORRECT:
@@ -1180,7 +1177,6 @@ class TPLinkEXClient(TPLinkMRClientBase):
         return cells
 
 
-# Class for EX series routers which supports AES cipher GCM mode
 class TPLinkEXClientGCM(TPLinkMRClientBaseGCM, TPLinkEXClient):
 
     def _req_login(self) -> None:
@@ -1201,7 +1197,6 @@ class TPLinkEXClientGCM(TPLinkMRClientBaseGCM, TPLinkEXClient):
         (code, response) = self._request(url, data_str=request_data)
         response = self._encryption.aes_decrypt(response)
 
-        # parse and match return code
         ret_code = self._parse_ret_val(response)
         error = ''
         if ret_code == self.HTTP_ERR_USER_PWD_NOT_CORRECT:
@@ -1218,7 +1213,6 @@ class TPLinkEXClientGCM(TPLinkMRClientBaseGCM, TPLinkEXClient):
             raise ClientException(error)
 
 
-# Class for EX series routers with AES-GCM and RSA-OAEP signatures (e.g. EX920)
 class TPLinkEXClientGCMOAEP(TPLinkEXClientGCM):
     """
     EX GCM client for firmwares that sign with RSA-OAEP instead of raw RSA

@@ -123,8 +123,6 @@ class TplinkWDRRouterTest(TplinkWDRRouter):
         ignore_response: bool = False,
         ignore_errors: bool = False,
     ) -> str | dict | None:
-        # only a test, so no extra headers
-        # Responses
         sections = "summary,status,"
         sections += "netWan,netLan,dualBand,"
         sections += "w24settings,w24wps,w24sec,w24adv,w24stations,"
@@ -150,17 +148,13 @@ class TplinkWDRRouterTest(TplinkWDRRouter):
             elif section in [
                 "netLan",
                 "netWan",
-                # 'w24stations',
-                # 'w50stations',
                 "wgsettings",
                 "dhcpconfig",
                 "dhcplease",
-                # 'dhcpreserve',
             ]:
                 return ResponseMock(ABSTRACT_NETWORK[section]).content
             else:
                 return ""
-                # raise ClientError (f'Section {section} not allowed')
 
         else:
             error = ""
@@ -183,7 +177,6 @@ class TestTPLinkWDRClient(TestCase):
 
     def test_supports(self) -> None:
         client = TplinkWDRRouterTest("", "")
-        # client.response =  ResponseMock(ABSTRACT_STATUS)
         supports = client.supports()
         self.assertTrue(supports)
 

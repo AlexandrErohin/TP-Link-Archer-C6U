@@ -407,7 +407,6 @@ class TestTplinkRouterSGUnit(TestCase):
         admin_hash = sha256(
             ('admin' + 'testpassword').encode()).hexdigest()
 
-        # Simulate the hash computation that happens in authorize()
         client._hash = sha256(
             (client.username + client.password).encode()).hexdigest()
 
@@ -448,7 +447,7 @@ class TestTplinkRouterSGUnit(TestCase):
         self.assertTrue(body.startswith('sign='))
         self.assertIn('&data=', body)
 
-        # Hash should have been updated to SHA256 of the encrypted data
+        # HMAC is keyed from SHA256 of the ciphertext, so _hash must change after a request.
         self.assertNotEqual(client._hash, 'fakehash')
 
     @patch('tplinkrouterc6u.client.sg.post')
@@ -502,7 +501,7 @@ class TestTplinkRouterSGUnit(TestCase):
         self.assertIn('sign', body)
         self.assertIn('data', body)
 
-        # Verify mandatory header is present for WRITE
+        # BE3600-class firmwares reject writes without this Content-Type.
         headers = call_kwargs[1]['headers']
         self.assertEqual(headers.get('Content-Type'), 'application/x-www-form-urlencoded')
 

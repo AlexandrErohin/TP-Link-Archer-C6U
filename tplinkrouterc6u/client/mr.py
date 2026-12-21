@@ -40,7 +40,7 @@ class TPLinkMRClientBase(AbstractRouter):
     HEADERS = {
         'Accept': '*/*',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:90.0) Gecko/20100101 Firefox/90.0',
-        'Referer': 'http://192.168.1.1/'  # updated on the fly
+        'Referer': 'http://192.168.1.1/'  # overwritten per request; CGI returns 403 without it
     }
 
     HTTP_RET_OK = 0
@@ -69,8 +69,6 @@ class TPLinkMRClientBase(AbstractRouter):
         'wired': Connection.WIRED,
     }
 
-    # Router name to be included in logs for example,
-    # or to be redefined by subclasses.
     ROUTER_NAME = "TP Link Router MR"
 
     class ActItem:
@@ -126,17 +124,11 @@ class TPLinkMRClientBase(AbstractRouter):
             return
         self._token = None
 
-        # request the RSA public key from the host
         self._nn, self._ee, self._seq = self._req_rsa_key()
-
-        # authenticate
         self._req_login()
-
-        # request TokenID
         self._token = self._req_token()
         self._authorized_at = datetime.now()
 
-    # Fake implementation of all abstract methods
     def logout(self) -> None:
         pass
 
@@ -711,7 +703,7 @@ class TPLinkMRClientBase(AbstractRouter):
         self.req_act(acts)
 
     def set_ewan_connect(self, enable: bool) -> None:
-        # Find interface number of Ethernet uplink
+        # DHCP renew/release must target the Ethernet WAN stack, which is not always slot 1.
         acts = [
             self.ActItem(self.ActItem.GL, 'WAN_COMMON_INTF_CFG', attrs=['WANAccessType'])
         ]
@@ -729,7 +721,6 @@ class TPLinkMRClientBase(AbstractRouter):
 
     @staticmethod
     def _fill_acts(acts: list) -> tuple[List[str], List[str]]:
-        # Fill the act lists, to refactor for other subclasses.
         act_types: List[str] = []
         act_data: List[str] = []
 
@@ -739,7 +730,7 @@ class TPLinkMRClientBase(AbstractRouter):
                 act.oid,
                 act.stack,
                 act.pstack,
-                len(act_types) - 1,  # index, starts at 0
+                len(act_types) - 1,  # CGI act index is 0-based
                 len(act.attrs),
                 '\r\n'.join(act.attrs)
             ))
@@ -797,20 +788,17 @@ class TPLinkMRClientBase(AbstractRouter):
         return result if result else []
 
     def _get_url(self, endpoint: str, params: dict = None, include_ts: bool = True) -> str:
-        # check if there is any param
         if params is None:
             params = {}
 
-        # add timestamp param
+        # Cache-busting `_` matches the web UI; some CGI handlers ignore a repeated URL.
         if include_ts:
             params['_'] = str(round(time() * 1000))
 
-        # format params into a string
         params_arr = []
         for attr, value in params.items():
             params_arr.append('{}={}'.format(attr, value))
 
-        # format url
         return '{}/{}{}{}'.format(
             self.host,
             endpoint,
@@ -851,13 +839,9 @@ class TPLinkMRClientBase(AbstractRouter):
             (code, response) = self._request(url)
             assert code == 200
 
-            # assert return code
             assert self._parse_ret_val(response) == self.HTTP_RET_OK
 
-            # parse public key - classic firmwares return inline JS vars
-            # (var ee="..."; var nn="..."; var seq="...";), newer ones
-            # (e.g. Archer MR600 v5 fw 1.7.0) return the same RSA key as JSON:
-            # {"ee":"010001","nn":"...","userSetting":1,"seq":"...","ret":0}
+            # Classic firmware: JS vars. MR600 v5 1.7.0 and similar: JSON RSA key.
             ee = search('var ee="(.*)";', response)
             nn = search('var nn="(.*)";', response)
             seq = search('var seq="(.*)";', response)
@@ -867,7 +851,6 @@ class TPLinkMRClientBase(AbstractRouter):
                 nn = nn.group(1)
                 seq = seq.group(1)
             else:
-                # Plain JSON, or JSON embedded in an act-style wrapper.
                 parsed = self._loads_json_payload(response)
                 ee = parsed['ee']
                 nn = parsed['nn']
@@ -907,8 +890,6 @@ class TPLinkMRClientBase(AbstractRouter):
         Example session token (set as a cookie):
             {'JSESSIONID': '4d786fede0164d7613411c7b6ec61e'}
         """
-        # encrypt username + password
-
         sign, data = self._prepare_data(self.username + '\n' + self.password, True)
         assert len(sign) == 256
 
@@ -924,7 +905,6 @@ class TPLinkMRClientBase(AbstractRouter):
         (code, response) = self._request(url)
         assert code == 200
 
-        # parse and match return code
         ret_code = self._parse_ret_val(response)
         error = ''
         if ret_code == self.HTTP_ERR_USER_PWD_NOT_CORRECT:
@@ -958,16 +938,13 @@ class TPLinkMRClientBase(AbstractRouter):
         """
         headers = self.HEADERS
 
-        # add referer to request headers,
-        # otherwise we get 403 Forbidden
+        # CGI returns 403 Forbidden without Referer.
         headers['Referer'] = f"{self.host}/"
 
-        # add token to request headers,
-        # used for CGI auth (together with JSESSIONID cookie)
+        # TokenID plus the JSESSIONID cookie authenticate CGI calls after login.
         if self._token is not None:
             headers['TokenID'] = self._token
 
-        # encrypt request data if needed (for the /cgi_gdpr endpoint)
         if encrypt:
             sign, data = self._prepare_data(data_str, is_login)
             data = 'sign={}\r\ndata={}\r\n'.format(sign, data)
@@ -978,7 +955,6 @@ class TPLinkMRClientBase(AbstractRouter):
         r = Response()
 
         while retry < self.REQUEST_RETRIES:
-            # send the request
             if method == 'POST':
                 r = self.req.post(url, data=data, headers=headers, timeout=self.timeout, verify=self._verify_ssl)
             elif method == 'GET':
@@ -986,7 +962,7 @@ class TPLinkMRClientBase(AbstractRouter):
             else:
                 raise Exception('Unsupported method ' + str(method))
 
-            # sometimes we get 500 here, not sure why... just retry the request
+            # This CGI stack intermittently answers 500/406; retries usually succeed.
             if (r.status_code not in [500, 406]
                     and '<title>500 Internal Server Error</title>' not in r.text
                     and '<title>406 Not Acceptable</title>' not in r.text):
@@ -995,7 +971,6 @@ class TPLinkMRClientBase(AbstractRouter):
             sleep(0.1)
             retry += 1
 
-        # decrypt the response, if needed
         if encrypt and (r.status_code == 200) and (r.text != ''):
             return r.status_code, self._encryption.aes_decrypt(r.text)
         else:
@@ -1022,10 +997,7 @@ class TPLinkMRClientBase(AbstractRouter):
     def _prepare_data(self, data: str, is_login: bool) -> tuple[str, str]:
         encrypted_data = self._encryption.aes_encrypt(data)
         data_len = len(encrypted_data)
-        # get encrypted signature
         signature = self._encryption.get_signature(int(self._seq) + data_len, is_login, self._hash, self._nn, self._ee)
-
-        # format expected raw request data
         return signature, encrypted_data
 
 
@@ -1062,7 +1034,6 @@ class TPLinkMRClientBaseGCM(TPLinkMRClientBase):
         r = Response()
 
         while retry < self.REQUEST_RETRIES:
-            # send the request
             if method == 'POST':
                 r = self.req.post(url, data=data, headers=headers, timeout=self.timeout, verify=self._verify_ssl)
             elif method == 'GET':
@@ -1070,7 +1041,7 @@ class TPLinkMRClientBaseGCM(TPLinkMRClientBase):
             else:
                 raise Exception('Unsupported method ' + str(method))
 
-            # sometimes we get 500 here, not sure why... just retry the request
+            # This CGI stack intermittently answers 500/406; retries usually succeed.
             if (r.status_code not in [500, 406]
                     and '<title>500 Internal Server Error</title>' not in r.text
                     and '<title>406 Not Acceptable</title>' not in r.text):
@@ -1079,7 +1050,6 @@ class TPLinkMRClientBaseGCM(TPLinkMRClientBase):
             sleep(0.1)
             retry += 1
 
-        # decrypt the response, if needed
         if encrypt and (r.status_code == 200) and (r.text != ''):
             return r.status_code, self._encryption.aes_decrypt(r.text)
         else:
@@ -1088,14 +1058,10 @@ class TPLinkMRClientBaseGCM(TPLinkMRClientBase):
     def _prepare_data(self, data: str, is_login: bool) -> tuple[str, str, str]:
         encrypted_data, tag = self._encryption.aes_encrypt(data)
         data_len = len(encrypted_data)
-        # get encrypted signature
         signature = self._encryption.get_signature(int(self._seq) + data_len, is_login, self._hash, self._nn, self._ee)
-
-        # format expected raw request data
         return signature, encrypted_data, tag
 
 
-# Class for MR series routers which supports old firmwares with AES cipher CBC mode
 class TPLinkMRClient(TPLinkMRClientBase):
 
     def logout(self) -> None:
@@ -1106,7 +1072,6 @@ class TPLinkMRClient(TPLinkMRClientBase):
             return
 
         acts = [
-            # 8\r\n[/cgi/logout#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n
             self.ActItem(self.ActItem.CGI, '/cgi/logout')
         ]
 
@@ -1318,7 +1283,6 @@ class TPLinkMRClient(TPLinkMRClientBase):
         cell.cell_id = self._lte_optional_int(lock.get('rfInfoCellID'), 16)
 
 
-# Class for MR series routers which supports AES cipher GCM mode
 class TPLinkMRClientGCM(TPLinkMRClientBaseGCM, TPLinkMRClient):
     pass
 
@@ -1354,13 +1318,8 @@ class TPLinkMR600Client(TPLinkMRClient):
             return
         self._token = None
 
-        # request the ECC public key from the host
         self._ecc_pub_hex, self._seq = self._req_ecc_key()
-
-        # authenticate
         self._req_login()
-
-        # request TokenID
         self._token = self._req_token()
         self._authorized_at = datetime.now()
 

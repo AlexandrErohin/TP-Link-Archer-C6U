@@ -34,7 +34,6 @@ class TPLinkVR400v2Client(TPLinkMR200Client):
         """
         try:
             self._get_params()
-            # After successful parameter fetch, check for VR400v2-specific signature
             r = self.req.get(f"{self.host}/cgi/getParm", timeout=5)
             if 'var userSetting' in r.text:
                 return True
@@ -69,17 +68,14 @@ class TPLinkVR400v2Client(TPLinkMR200Client):
 
     def _parse_ret_val(self, response_text):
         """Parse return code from VR400v2 response (supports multiple formats)."""
-        # Try $.ret=...; format
         result = search(r'\$\.ret=([-]?\d+);', response_text)
         if result:
             return int(result.group(1))
 
-        # Try [error]... format
         result = search(r'\[error\](\d+)', response_text)
         if result:
             return int(result.group(1))
 
-        # Try var errorcode=... format
         result = search(r'var\s+errorcode\s*=\s*(\d+)', response_text)
         if result:
             return int(result.group(1))

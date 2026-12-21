@@ -27,8 +27,7 @@ class TestTPLinkVR400v2Client(TestCase):
                 self.assertFalse(result)
 
     def test_supports_false_standard_mr200(self):
-        # Scenario 1: Standard MR200 response (without userSetting)
-        # VR400v2 should return False to let MR200Client handle it
+        # Without userSetting this client must decline so MR200 can claim the device.
         fake_response = MagicMock()
         fake_response.text = (
             'var nn="0x1A"\n'
@@ -41,7 +40,6 @@ class TestTPLinkVR400v2Client(TestCase):
         self.assertEqual(result, False)
 
     def test_supports_true_vr400v2_style(self):
-        # Scenario 2: VR400v2 style response with extra lines
         fake_response = MagicMock()
         fake_response.text = (
             'var userSetting=1;\n'

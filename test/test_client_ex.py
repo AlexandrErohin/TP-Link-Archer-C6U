@@ -426,7 +426,7 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(len(status.devices), 2)
         phone = [d for d in status.devices if d.hostname == 'phone'][0]
         self.assertIsNone(phone.signal)
-        # the other sources still work
+        # A missing Wi-Fi stats OID must not drop rates from the association tables.
         self.assertEqual(phone.tx_rate, 866000)
 
         requested.clear()
@@ -1283,7 +1283,7 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(status.internet_status, 'connected')
         self.assertTrue(client._wan_detail_support)
         self.assertTrue(client._ipv6_support)
-        # batch WAN + detail probe + IPv6 probe
+        # Detail and IPv6 attrs are probed separately so a missing IPv6 attr cannot latch WAN selection off.
         self.assertEqual(sum(1 for path in client.paths if 'DEV2_ADT_WAN' in path), 3)
 
     def test_get_ipv4_status_multi_wan(self) -> None:

@@ -430,8 +430,8 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         )
 
     def get_qos(self) -> QoSSettings:
-        # Whether QoS is on (qos?form=settings) and the total bandwidth it shares out (HomeCare QoS,
-        # smart_network?form=dpi_qos), in Mbit/s like the web page. bandwidth_mode "auto" = from the last speed test
+        # Bandwidths are Mbit/s like the web page (firmware stores Mbit/s x 1024).
+        # bandwidth_mode "auto" means the last speed test, not a user-set cap.
         settings = _dict(self.request('admin/qos?form=settings&operation=read', 'operation=read'))
         dpi = _dict(self.request('admin/smart_network?form=dpi_qos&operation=read', 'operation=read'))
         return QoSSettings(
@@ -489,7 +489,6 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         return settings
 
     def get_homecare_status(self) -> HomeCareStatus:
-        # HomeCare antivirus (Security > Antivirus)
         info = self._security_read('security?form=info')
         info = info if isinstance(info, dict) else {}
         rule = self._security_read('security?form=rule')
@@ -519,7 +518,7 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         )
 
     def get_ip_mac_binding(self) -> IpMacBinding:
-        # IP & MAC Binding (Security page): whether it is on and how many ARP entries and bindings there are
+        # ARP and bind lists name clients; only the enable flag and counts are kept.
         arp = _security_rows(self._security_read('imb?form=arp_list', 'load'))
         bindings = _security_rows(self._security_read('imb?form=bind_list', 'load'))
         return IpMacBinding(
@@ -547,7 +546,7 @@ class TplinkC5400XRouter(TplinkBaseRouter):
             answers.append(int(check['update_number']) > 0)
         except (KeyError, TypeError, ValueError):
             pass
-        # latest_flag: the installed firmware is already the newest one
+        # latest_flag True means the installed firmware is already the newest one.
         latest_flag = {True: True, False: False, 'true': True, 'false': False}.get(cloud.get('latest_flag'))
         if latest_flag is True or (update.latest_version and update.latest_version == update.installed_version):
             answers.append(False)
@@ -654,7 +653,7 @@ class TplinkC5400XRouter(TplinkBaseRouter):
                 values['wireless_5g_2_' + key] = value
         self.request('admin/wireless?form=wireless_5g&form=wireless_5g_2', urlencode({'operation': 'write', **values}))
 
-    # Every WiFi network by its form name: main and guest, 2.4 GHz and both 5 GHz bands (tri-band)
+    # Dual-band models omit wireless_5g_2 / guest_5g_2; a missing form is skipped, not an error.
     WIFI_NETWORK_FORMS = ('wireless_2g', 'wireless_5g', 'wireless_5g_2', 'guest_2g', 'guest_5g', 'guest_5g_2')
 
     def get_wifi_networks(self) -> dict[str, WifiNetwork]:
@@ -697,7 +696,6 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         )
 
     def wifi_schedule_status(self) -> WifiSchedule:
-        # Wireless Off Time Schedule: whether it is on, how many off periods it has and which bands it has off now
         data = self.request('admin/wireless?form=wireless_schedule&operation=read', 'operation=read')
         periods = data.get('list')
         schedule = WifiSchedule(
@@ -736,7 +734,8 @@ class TplinkC5400XRouter(TplinkBaseRouter):
                      urlencode({'operation': 'write', 'list': dumps(entries, separators=(',', ':'))}))
 
     def set_wifi_off_period(self, start: int = None, end: int = None, days: list[str] = None) -> None:
-        # Change the first off period, keeping the others; with none yet, start one (23 -> 7, every day)
+        # The firmware replaces the whole list; later periods must be rewritten unchanged.
+        # With none yet, the web UI default is 23 -> 7 every day.
         periods = self.wifi_schedule_status().periods or []
         first = periods[0] if periods else WifiOffPeriod(start=23, end=7, days=[])
         changed = WifiOffPeriod(start=first.start if start is None else start,
@@ -745,13 +744,12 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         self.set_wifi_off_periods([changed] + periods[1:])
 
     def remove_wifi_off_period(self) -> None:
-        # Remove the first off period, keeping the others
+        # The firmware replaces the whole list; remaining periods must be rewritten.
         periods = self.wifi_schedule_status().periods or []
         if periods:
             self.set_wifi_off_periods(periods[1:])
 
     def wps_status(self) -> bool | None:
-        # WPS switch of System Parameters
         data = self.request('admin/wireless?form=syspara_wps&operation=read', 'operation=read')
         return _flag(data.get('wps'))
 

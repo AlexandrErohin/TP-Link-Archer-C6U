@@ -107,7 +107,7 @@ class TPLinkCPE210Client(AbstractRouter):
             if payload.get("timeout") is True:
                 raise AuthorizeError("Login timed out")
 
-            # 0 indicates success in the UI.
+            # Firmware uses status 0 for success; a non-zero value is a login failure.
             status = payload.get("status")
             if status is not None and status != 0:
                 raise AuthorizeError(f"Login failed (status={status})")

@@ -238,7 +238,6 @@ class TplinkEncryption(TplinkRequest):
     def _request_pwd(self) -> None:
         url = '{}/cgi-bin/luci/;stok=/login?form=keys'.format(self.host)
 
-        # If possible implement RSA encryption of password here.
         response = post(
             url, params={'operation': 'read'},
             timeout=self.timeout,
@@ -263,7 +262,6 @@ class TplinkEncryption(TplinkRequest):
     def _request_seq(self) -> None:
         url = '{}/cgi-bin/luci/;stok=/login?form=auth'.format(self.host)
 
-        # If possible implement RSA encryption of password here.
         response = post(
             url,
             params={'operation': 'read'},
@@ -631,10 +629,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 devices[mac_key].packets_sent = item.get('txpkts')
                 devices[mac_key].packets_received = item.get('rxpkts')
         except Exception:
-            # WiFi might be disabled on the router, skip wireless statistics
+            # Disabled Wi-Fi makes the statistics form fail; keep the rest of the status.
             pass
 
-        # Get WAN connected status (for DHCP release/renew)
         if self._wan_ipv4_dynamic and data.get('wan_ipv4_conntype') == 'dhcp':
             try:
                 wan_ipv4_dyn_response = self.request(
@@ -646,7 +643,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             except Exception:
                 self._wan_ipv4_dynamic = False
 
-        # Get internet online status (try only once if url not supported)
+        # Latch off after the first miss so unsupported firmware is not probed every poll.
         if self._internet_status:
             try:
                 internet_response = self.request(self._url_internet_status, 'operation=read')
@@ -1481,7 +1478,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                     if key in row:
                         entry[key] = row[key]
                 continue
-            # Flat keys as on C5400X (wan_status / lan1_speed / …).
+            # Some firmwares flatten the port table into wan_* / lanN_* keys instead of rows.
             for key, value in row.items():
                 match = fullmatch(r'(wan|lan(\d+))_(status|speed|duplex)', str(key))
                 if match:
@@ -1890,27 +1887,18 @@ class TplinkRouterJson(TplinkBaseRouter):
         self._headers_request['Content-Type'] = 'application/json'
 
     def request(self, path: str, data: str, ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
-        # BE805 expects the payload to be a JSON object, even though the base class
-        # typically sends form-urlencoded style strings (e.g. 'operation=read').
-        # We intercept the request, parse the string to a dict, and convert to JSON.
-
-        # Also, BE805 requires the 'operation' parameter to be in the URL query string
-        # for many endpoints (e.g. firmware, dhcp, vpn).
-
+        # BE805 wants a JSON body, not form-urlencoded, and `operation` in the query
+        # for firmware/dhcp/vpn. Other keys stay in the body if already on the path.
         if isinstance(data, str) and '=' in data:
             try:
-                # content is like "operation=read&form=..."
-                # Parse to dict
                 parsed = dict(parse_qsl(data))
 
                 for key, value in parsed.items():
                     if f'{key}=' not in path:
                         path += f"&{key}={value}"
 
-                # Convert to JSON string
                 data = dumps(parsed)
             except Exception:
-                # If parsing fails, fall back to sending original data
                 pass
         return super().request(path, data, ignore_response, ignore_errors)
 
@@ -1997,10 +1985,8 @@ class TplinkRouterV1_11(TplinkRouterJson):
         # unauthenticated, so refresh it on every authorize (same as SG / C5400X).
         self._request_pwd()
 
-        # RSA encrypt password using existing utility
         encrypted_pwd = EncryptionWrapper.rsa_encrypt(self.password, self._pwdNN, self._pwdEE)
 
-        # Simple login - just operation=login&password=<HEX>
         url = '{}/cgi-bin/luci/;stok=/login?form=login'.format(self.host)
         response = post(
             url,
@@ -2031,7 +2017,6 @@ class TplinkRouterV1_11(TplinkRouterJson):
 
             self._stok = data[self._data_block]['stok']
 
-            # Get sysauth cookie
             if 'set-cookie' in response.headers:
                 regex_result = search(r'sysauth=([^;]+)', response.headers['set-cookie'])
                 if regex_result:

@@ -34,7 +34,6 @@ class TplinkDecoE4RRouter(TPLinkDecoClient):
         self._session = Session()
         if self._verify_ssl is False:
             self._session.verify = False
-        # AES session cipher (self._encryption is created by TplinkEncryption).
         self._nn = ''
         self._ee = ''
         self._seq = ''
@@ -74,7 +73,7 @@ class TplinkDecoE4RRouter(TPLinkDecoClient):
 
         self._reset_session()
 
-        # 1) getTmpKey - unauthenticated challenge carrying the token key material.
+        # Unauthenticated challenge; the token is derived from this, not from the password alone.
         response = self._code_request('code=7&asyn=1')
         text = response.text
         if text.endswith('\r\n'):
@@ -84,14 +83,13 @@ class TplinkDecoE4RRouter(TPLinkDecoClient):
             raise ClientException('{} - unexpected challenge response'.format(self.ROUTER_NAME))
         key_string, alphabet = lines[3], lines[4]
 
-        # id = securityEncode(line3, key=MD5(password), alphabet=line4)
+        # Web UI: securityEncode(challenge, MD5(password), alphabet).
         password_hash = md5(self.password.encode()).hexdigest()
         self._token = parse.quote(self._security_encode(key_string, password_hash, alphabet), safe='!()*')
 
-        # 2) GDPR ack (best effort - kept to mirror the web UI handshake).
+        # Best-effort GDPR ack; the web UI always sends it before fetching keys.
         self._code_request('code=16&asyn=0', data='enable')
 
-        # 3) Fetch the session RSA key and sequence number.
         response = self._code_request('code=16&asyn=0', data='get')
         key_data = response.text.split('\r\n')
         if len(key_data) < 4 or key_data[0] != '00000':
@@ -99,12 +97,11 @@ class TplinkDecoE4RRouter(TPLinkDecoClient):
         self._ee, self._nn, self._seq = key_data[1], key_data[2], key_data[3]
         self._encryption = EncryptionWrapper()
 
-        # 4) Login - the credential is the RSA-encrypted password.
         response = self._code_request('code=7&asyn=0', data=self._rsa_encrypt(self.password), use_token=True)
         if response.text.split('\r\n')[0] != '00000':
             raise ClientException('{} - login failed, check the router password'.format(self.ROUTER_NAME))
 
-        # 5) Register the AES session key for subsequent encrypted requests.
+        # Without this set, later encrypted admin/?form= posts are rejected.
         aes_string = self._encryption._get_aes_string()
         response = self._code_request('code=16&asyn=0', data='set ' + self._rsa_encrypt(aes_string), use_token=True)
         if response.text.split('\r\n')[0] != '00000':

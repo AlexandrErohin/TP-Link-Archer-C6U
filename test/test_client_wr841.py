@@ -5,10 +5,6 @@ from tplinkrouterc6u.client.c50 import TPLinkC50Client
 from tplinkrouterc6u.client.wr841 import TPLinkWR841NClient
 from ipaddress import IPv4Address
 
-# ---------------------------------------------------------------------------
-# Shared test helpers
-# ---------------------------------------------------------------------------
-
 # Minimal 512-bit RSA key components (128 hex chars for nn).
 # Only used to exercise detection / sign-format logic --- actual crypto is mocked
 # wherever network calls would occur.
@@ -53,10 +49,6 @@ def _make_post_resp(status=200, text=""):
     return m
 
 
-# ---------------------------------------------------------------------------
-# TPLinkWR841NClient --- authorize()
-# ---------------------------------------------------------------------------
-
 class TestTPLinkWR841NClientAuthorize(TestCase):
 
     def test_authorize_makes_get_before_login(self):
@@ -76,11 +68,9 @@ class TestTPLinkWR841NClientAuthorize(TestCase):
             c.authorize()
 
         get_calls = mock_session.get.call_args_list
-        # First GET must be GET / (pre-login session init)
+        # Firmware rejects login without a GET / before and after the POST.
         self.assertEqual(get_calls[0][0][0], "http://192.168.0.1/")
-        # Second GET must also be GET / (post-login session init)
         self.assertEqual(get_calls[1][0][0], "http://192.168.0.1/")
-        # Login POST must happen exactly once, between the two GETs
         self.assertEqual(mock_session.post.call_count, 1)
 
     def test_authorize_sets_wr841n_sentinel_token(self):
@@ -101,10 +91,6 @@ class TestTPLinkWR841NClientAuthorize(TestCase):
 
         self.assertEqual(c._token, "wr841n_session")
 
-
-# ---------------------------------------------------------------------------
-# TPLinkWR841NClient --- raw RSA (_rsa_pkcs_encrypt)
-# ---------------------------------------------------------------------------
 
 class TestTPLinkWR841NRawRsa(TestCase):
     """
@@ -147,10 +133,6 @@ class TestTPLinkWR841NRawRsa(TestCase):
         self.assertNotEqual(raw_result, pkcs1_result)
 
 
-# ---------------------------------------------------------------------------
-# TPLinkWR841NClient --- AP / bridge mode (empty WAN IP fields)
-# ---------------------------------------------------------------------------
-
 class TestTPLinkWR841NGetStatusApMode(TestCase):
 
     def test_get_status_handles_empty_ip_fields(self):
@@ -181,7 +163,7 @@ class TestTPLinkWR841NGetStatusApMode(TestCase):
                     "2": {"enable": "1", "X_TP_Band": "2.4GHz"},
                     "3": {"enable": "0", "name": "guest"},
                 }
-            # Second call is for STAT_ENTRY --- let it fail gracefully
+            # STAT_ENTRY is optional for this AP-mode path; a missing reply must not fail get_status.
             raise Exception("STAT_ENTRY not needed in this test")
 
         class _WR841NTest(TPLinkWR841NClient):
@@ -201,9 +183,8 @@ class TestTPLinkWR841NGetStatusApMode(TestCase):
         except Exception as exc:
             self.fail(f"get_status() raised unexpectedly in AP mode: {exc}")
 
-        # LAN MAC must be populated from the values dict
         self.assertEqual(status.lan_macaddr, "A0-28-84-DE-DD-5C")
-        # WAN IP should be None (null-safe fix) rather than raising an error
+        # Empty WAN fields in AP/bridge mode must stay the zero address, not raise.
         self.assertEqual(IPv4Address('0.0.0.0'), status._wan_ipv4_addr)
 
     def test_get_lte_serving_cells_not_supported(self):
