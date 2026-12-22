@@ -1517,6 +1517,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         before and after: ``ClientException`` for an unknown ``owner_id`` or when the
         router did not store the value, ``ClientError`` when the readback flag is unreadable,
         ``SessionExpired`` when the session ran out.
+
+        Transport errors (e.g. a read timeout on the write) propagate unmasked, as in the other
+        setters, and leave the outcome unconfirmed: the router may already have applied it. The
+        write sets an absolute value, so retrying the same call (after re-login if needed) is safe.
         """
         owner_id = str(owner_id)
         if self._find_parental_profile(self._load_parental_profile_rows(), owner_id) is None:
