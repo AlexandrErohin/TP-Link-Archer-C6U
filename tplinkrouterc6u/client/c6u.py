@@ -67,11 +67,12 @@ class TplinkRequest:
             if 'data' not in data:
                 # Plain LuCI error answers (e.g. C5400X) are JSON with success/errorcode
                 # and no data block. Report that errorcode instead of "didn't respond with JSON"
-                # (issue #159). With ignore_errors, return the answer as-is.
-                if ignore_errors:
-                    return data
+                # (issue #159). With ignore_errors, return any other answer as-is: expiry still
+                # raises, because callers re-login only on SessionExpired.
                 if self._is_session_expired(data):
                     self._raise_session_expired(path, data)
+                if ignore_errors:
+                    return data
                 if isinstance(data, dict) and (
                         data.get('errorcode') not in (None, 0, '0')
                         or data.get('success') is False):
@@ -85,11 +86,18 @@ class TplinkRequest:
                 if self._is_valid_response(data):
                     self._remember_envelope(data)
                     return data.get(self._data_block)
-                elif ignore_errors:
-                    return data
+                # The raw envelope counts too: an encrypted expiry with "data": "" decrypts to {}.
                 elif (self._is_session_expired(data)
                       or self._is_session_expired(parsed)):
                     self._raise_session_expired(path, data if data else parsed)
+                elif ignore_errors:
+                    # Empty "data" decrypts to {}: for an error envelope return it raw so the
+                    # caller still sees its success / errorcode; anything else stays {}.
+                    if not data and isinstance(parsed, dict) and (
+                            parsed.get('success') is False
+                            or parsed.get('errorcode') not in (None, 0, '0')):
+                        return parsed
+                    return data
         except SessionExpired:
             raise
         except Exception as e:
@@ -102,8 +110,7 @@ class TplinkRequest:
                 except Exception:
                     pass
             # Decrypt can fail on a plaintext expiry envelope that still has no usable data block.
-            if not ignore_errors and (
-                    self._is_session_expired(parsed)
+            if (self._is_session_expired(parsed)
                     or self._is_session_expired(decrypted)):
                 self._raise_session_expired(path, parsed if parsed is not None else data)
         error = ('TplinkRouter - {} - Response with error; Request {} - Response {}'
@@ -1389,15 +1396,18 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         The URL must not embed ``operation``: TplinkRouterJson keeps a URL value over the
         body one, so a write sent to a ``...&operation=read`` URL would silently be a read.
-        With ``ignore_errors`` an error answer is returned as-is, so ``errorcode`` is
-        checked here (e.g. ``isolated_list`` rejects ``operation=read``).
+        With ``ignore_errors`` an error answer other than session expiry (which ``request()``
+        raises as ``SessionExpired``) is returned as-is, so it is checked here: an ``errorcode``
+        (e.g. ``isolated_list`` rejects ``operation=read``) or ``success: false`` without one.
+        A bare answer without ``success`` (``{"enable": true}`` on AX55) is data.
         """
         data = self.request(
             path, urlencode({'operation': operation, **(params or {})}), ignore_errors=True)
-        if isinstance(data, dict) and data.get('errorcode') not in (None, 0, '0'):
+        if isinstance(data, dict) and (
+                data.get('errorcode') not in (None, 0, '0') or data.get('success') is False):
             raise ClientError(
                 'TplinkRouter - {} - {} ({}) failed: {}'.format(
-                    self.__class__.__name__, path, operation, data.get('errorcode')))
+                    self.__class__.__name__, path, operation, data.get('errorcode', data)))
         return data
 
     def get_device_isolation(self) -> DeviceIsolationStatus:
