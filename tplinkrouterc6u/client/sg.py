@@ -479,13 +479,17 @@ class TplinkRouterSG(TplinkBaseRouter):
         decrypted_text = None
         try:
             resp = response.json()
-            # Expiry raises even with ignore_errors: callers re-login only on SessionExpired.
-            if isinstance(resp, dict) and 'data' not in resp:
-                # Plaintext answer with nothing to decrypt (e.g. {"success": true} or an expiry).
+            raw = resp.get('data') if isinstance(resp, dict) else None
+            if isinstance(resp, dict) and not (isinstance(raw, str) and raw):
+                # Nothing to decrypt. A plaintext answer is not authenticated in this mode, so it
+                # never counts as data: expiry raises (callers re-login only on SessionExpired,
+                # even with ignore_errors) and with ignore_errors an error envelope is returned.
                 if self._is_session_expired(resp):
                     self._raise_session_expired(path, resp)
-                if ignore_errors:
+                if ignore_errors and (resp.get('success') is False
+                                      or resp.get('errorcode') not in (None, 0, '0')):
                     return resp
+                raise ValueError('no encrypted data block')
             decrypted_text = self._aes_decrypt(resp['data'])
             decrypted = json.loads(decrypted_text)
 

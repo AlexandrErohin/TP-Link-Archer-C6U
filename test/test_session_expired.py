@@ -253,11 +253,49 @@ def test_sg_encrypted_ignore_errors_plaintext_expiry():
         _sg_encrypted_plaintext_answer({'success': False, 'errorcode': 'timeout'}, ignore_errors=True)
 
 
-def test_sg_encrypted_ignore_errors_returns_plaintext_answer():
-    assert _sg_encrypted_plaintext_answer({'success': True}, ignore_errors=True) == {'success': True}
+@pytest.mark.parametrize('ignore_errors', [False, True])
+@pytest.mark.parametrize('answer', [
+    {'success': True},
+    {'enable': True},
+    {'success': True, 'data': ''},
+    {'success': True, 'data': {'enable': True}},
+], ids=['success', 'bare_state', 'empty_data', 'non_string_data'])
+def test_sg_encrypted_rejects_unauthenticated_plaintext_state(answer, ignore_errors):
+    # Plaintext is not authenticated in encrypted mode, so it never counts as data.
     with pytest.raises(ClientError) as caught:
-        _sg_encrypted_plaintext_answer({'success': True})
+        _sg_encrypted_plaintext_answer(answer, ignore_errors=ignore_errors)
     assert not isinstance(caught.value, SessionExpired)
+
+
+@pytest.mark.parametrize('answer', [
+    {'success': False},
+    {'success': False, 'errorcode': 'no such callback', 'data': ''},
+    {'errorcode': 'no such callback', 'data': None},
+], ids=['success_false', 'errorcode_empty_data', 'errorcode_null_data'])
+def test_sg_encrypted_ignore_errors_returns_plaintext_error(answer):
+    assert _sg_encrypted_plaintext_answer(answer, ignore_errors=True) == answer
+    with pytest.raises(ClientError) as caught:
+        _sg_encrypted_plaintext_answer(answer)
+    assert not isinstance(caught.value, SessionExpired)
+
+
+def test_sg_encrypted_expiry_with_empty_data():
+    with pytest.raises(SessionExpired):
+        _sg_encrypted_plaintext_answer(
+            {'success': False, 'errorcode': 'timeout', 'data': ''}, ignore_errors=True)
+
+
+def test_sg_device_isolation_ignores_plaintext_state():
+    # A forged plaintext {"enable": true} must not become the Device Isolation state.
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    client._aes_decrypt = Mock(side_effect=AssertionError('nothing to decrypt'))
+    with patch('tplinkrouterc6u.client.sg.post', return_value=_json_response({'enable': True})):
+        with pytest.raises(ClientError):
+            client.get_device_isolation()
+        with pytest.raises(ClientError):
+            client.set_device_isolation(True)
 
 
 def test_sg_device_isolation_rejects_plaintext_success_false():
