@@ -5,7 +5,7 @@ from json import loads
 from urllib.parse import urlencode
 from requests import post, Response
 from logging import Logger
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 from json import dumps
 from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
@@ -1900,7 +1900,7 @@ class TplinkRouterJson(TplinkBaseRouter):
 
                 for key, value in parsed.items():
                     if f'{key}=' not in path:
-                        path += f"&{key}={value}"
+                        path += f"&{key}={quote(value, safe='')}"
 
                 data = dumps(parsed)
             except Exception:
