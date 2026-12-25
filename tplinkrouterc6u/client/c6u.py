@@ -1817,15 +1817,16 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             raise ClientException('Device not found in VPN whitelist: {}'.format(mac))
         # The vpn_user_list update expects flat fields (as sent by the web UI),
         # not the old/new JSON envelope used by other LuCI forms.
+        # urlencode turns a firmware null into the literal "None".
         payload = urlencode({
             'operation': 'update',
             'key': target['mac'],
-            'name': target.get('name', ''),
+            'name': '' if target.get('name') is None else target.get('name'),
             'mac': target['mac'],
             'access': 'on' if enable else 'off',
-            'client_type': target.get('client_type', ''),
-            'server_des': target.get('server_des', ''),
-            'server_key': target.get('server_key', ''),
+            'client_type': '' if target.get('client_type') is None else target.get('client_type'),
+            'server_des': '' if target.get('server_des') is None else target.get('server_des'),
+            'server_key': '' if target.get('server_key') is None else target.get('server_key'),
         })
         self.request(self._url_vpn_client_user_list, payload)
 
@@ -1895,8 +1896,10 @@ class TplinkRouterJson(TplinkBaseRouter):
         if isinstance(data, str) and '=' in data:
             try:
                 # content is like "operation=read&form=..."
-                # Parse to dict; keep explicit blanks so callers can send empty fields.
-                parsed = dict(parse_qsl(data, keep_blank_values=True))
+                # vpn_user_list updates send explicit empty metadata. Other JSON
+                # writes, including set_vpn() read-back, historically omitted blanks.
+                parsed = dict(parse_qsl(
+                    data, keep_blank_values='form=vpn_user_list' in path))
 
                 for key, value in parsed.items():
                     if f'{key}=' not in path:

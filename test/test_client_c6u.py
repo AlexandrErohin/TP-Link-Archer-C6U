@@ -3650,7 +3650,7 @@ class TestTPLinkClient(TestCase):
         client = TPLinkRouterTest('', '')
         client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
 
-        parsed = dict(parse_qsl(client.captured_data))
+        parsed = dict(parse_qsl(client.captured_data, keep_blank_values=True))
         self.assertEqual(parsed.get('operation'), 'update')
         self.assertEqual(parsed.get('key'), 'AA:BB:CC:DD:EE:FF')  # raw API format
         self.assertEqual(parsed.get('name'), 'DeviceA')
@@ -3661,6 +3661,31 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(parsed.get('server_key'), 'key-a')
         self.assertNotIn('new', parsed)
         self.assertNotIn('old', parsed)
+
+    def test_set_vpn_client_device_null_fields_become_blank(self) -> None:
+        device_list = [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': None, 'client_type': None,
+             'access': 'on', 'server_des': None, 'server_key': None},
+        ]
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            captured_data = None
+
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                if 'admin/vpn?form=vpn_user_list' in path and 'operation=update' not in data:
+                    return device_list
+                self.captured_data = data
+
+        client = TPLinkRouterTest('', '')
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        parsed = dict(parse_qsl(client.captured_data, keep_blank_values=True))
+        self.assertEqual(parsed.get('name'), '')
+        self.assertEqual(parsed.get('client_type'), '')
+        self.assertEqual(parsed.get('server_des'), '')
+        self.assertEqual(parsed.get('server_key'), '')
+        self.assertNotIn('None', client.captured_data)
 
     def test_set_vpn_client_device_not_found_raises(self) -> None:
         device_list = [
@@ -4012,3 +4037,27 @@ class TestJsonRequestPayload(TestCase):
         self.assertEqual(query['name'], 'TV#1&x=2')
         self.assertEqual(query['access'], 'off')
         self.assertEqual(query['server_des'], '')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_set_vpn_still_omits_blank_readback_fields(self, mock_post: Mock) -> None:
+        # JSON writes other than vpn_user_list must keep dropping empty keys so
+        # set_vpn() does not start sending blank username/password from read-back.
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': {
+            'enabled': 'off', 'proto': 'udp', 'username': '', 'password': '',
+        }}
+        write = Mock()
+        write.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, write]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn(VPN.OPEN_VPN, True)
+
+        body = loads(mock_post.call_args_list[1].kwargs['data'])
+        self.assertEqual(body['operation'], 'write')
+        self.assertEqual(body['enabled'], 'on')
+        self.assertNotIn('username', body)
+        self.assertNotIn('password', body)

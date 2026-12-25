@@ -283,7 +283,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
 | set_vpn_client | enable: bool | Turn VPN client on or off |   |
 | set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
-| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address |   |
+| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. On C6U / SG family the write uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope |   |
 | send_sms | phone_number: str, message: str | Send sms for LTE routers |   |
 | send_ussd | command: str | Send USSD command for LTE routers | str |
 | get_sms | | Get sms messages from the first page for LTE routers | [[SMS]](#sms) |
