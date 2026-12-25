@@ -960,12 +960,14 @@ class TPLinkEXClient(TPLinkMRClientBase):
         self.req_act(acts)
 
     def _fetch_sms_entries(self) -> list[tuple[int, dict]]:
+        # Some firmwares (Archer NX500 v1.0) report totalNumber 0 until a page has been selected
         acts = [
+            self.ActItem(self.ActItem.SET, 'DEV2_LTE_SMS_RECVMSGBOX', attrs=['"pageNumber":"1"']),
             self.ActItem(self.ActItem.GO, 'DEV2_LTE_SMS_RECVMSGBOX'),
         ]
         _, values = self.req_act(acts)
 
-        total_number = int(values[0]['totalNumber']) if values and values[0] else 0
+        total_number = int(values[1]['totalNumber']) if values[1] else 0
         if total_number == 0:
             return []
 
