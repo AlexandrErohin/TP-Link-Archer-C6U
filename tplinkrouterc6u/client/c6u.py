@@ -1420,6 +1420,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         Verified on Archer AX55 v2.0 (``TplinkRouter``). The enable form answers
         ``{"enable": true}`` without a ``success`` envelope; the list form needs
         ``operation=load`` (``read`` returns ``no such callback``).
+        ``SessionExpired`` when the session ran out.
         """
         enable = self._request_form(self._url_device_isolation_enable, 'read')
         rows = self._as_list(
@@ -1449,8 +1450,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         The form takes ``true`` / ``false``: ``enable=on`` is answered with success but
         stored as false (Archer AX55 v2.0). The value is re-read afterwards;
-        ``ClientError`` when the readback flag is missing or unreadable, and
-        ``ClientException`` when a valid flag was stored but does not match the request.
+        ``ClientError`` when the readback flag is missing or unreadable,
+        ``ClientException`` when a valid flag was stored but does not match the request,
+        and ``SessionExpired`` when the session ran out on the write or the readback.
         """
         self._request_form(
             self._url_device_isolation_enable, 'write',
@@ -1461,8 +1463,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
 
     def _load_parental_profile_rows(self) -> list:
-        # Plain request(): these forms answer with the success envelope, and without
-        # ignore_errors request() turns every errorcode=timeout shape into SessionExpired.
+        # These forms answer with the success envelope, so a plain request() is enough.
         rows = self._as_list(
             self.request(self._url_parental_owner_list, 'operation=load'),
             'list', 'Parental Controls profile list')

@@ -179,7 +179,8 @@ def test_luci_transport_timeout_propagates(luci_request):
             client.request('admin/status?form=all', 'operation=read')
 
 
-def test_c6u_outer_timeout_when_decrypt_fails():
+@pytest.mark.parametrize('ignore_errors', [False, True])
+def test_c6u_outer_timeout_when_decrypt_fails(ignore_errors):
     client = _logged(TplinkRouter('http://router.invalid', 'unused'))
     payload = {'success': False, 'errorcode': 'timeout', 'data': 'encrypted'}
     response = _json_response(payload)
@@ -187,7 +188,7 @@ def test_c6u_outer_timeout_when_decrypt_fails():
             patch.object(client, '_prepare_data', return_value={'sign': 's', 'data': 'e'}), \
             patch.object(client._encryption, 'aes_decrypt', side_effect=ValueError('bad padding')):
         with pytest.raises(SessionExpired):
-            client.request('admin/status?form=all', 'operation=read')
+            client.request('admin/status?form=all', 'operation=read', ignore_errors=ignore_errors)
 
 
 @pytest.fixture(params=[False, True], ids=['encrypted', 'plain'])
@@ -284,6 +285,24 @@ def test_sg_encrypted_expiry_with_empty_data():
     with pytest.raises(SessionExpired):
         _sg_encrypted_plaintext_answer(
             {'success': False, 'errorcode': 'timeout', 'data': ''}, ignore_errors=True)
+
+
+@pytest.mark.parametrize('outer', [
+    {'success': False, 'errorcode': 'timeout'},
+    {'success': False, 'errorcode': 'timeout', 'data': ''},
+    {'success': False, 'data': {'errorcode': 'timeout'}},
+], ids=['top', 'empty_data', 'nested'])
+def test_sg_device_isolation_raises_session_expired(outer):
+    # Encrypted SG Device Isolation goes through _request_form (ignore_errors=True).
+    # A plaintext timeout has nothing to decrypt and must still raise SessionExpired.
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    with patch('tplinkrouterc6u.client.sg.post', return_value=_json_response(outer)):
+        with pytest.raises(SessionExpired):
+            client.get_device_isolation()
+        with pytest.raises(SessionExpired):
+            client.set_device_isolation(True)
 
 
 def test_sg_device_isolation_ignores_plaintext_state():
@@ -388,6 +407,20 @@ def test_parental_write_session_expired_on_readback(router_class):
 
 
 @pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_parental_write_timeout_is_not_hidden_by_matching_readback(router_class):
+    # The write uses ignore_errors=True. A timeout there must raise SessionExpired
+    # even if a later list read would already show the requested flag.
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _parental_send(
+        router_class, [_pc_list(False), timeout, _pc_list(True)])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+        assert post.call_count == 2
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
 def test_parental_write_session_expired_is_not_swallowed(router_class):
     # If the write itself raises SessionExpired, a later successful readback of the new
     # flag must not turn the call into success.
@@ -435,6 +468,19 @@ def test_sg_parental_write_session_expired_on_readback():
     with patch('tplinkrouterc6u.client.sg.post', side_effect=responses):
         with pytest.raises(SessionExpired):
             client.set_parental_control_internet_blocked('0', True)
+
+
+def test_sg_parental_write_timeout_is_not_hidden_by_matching_readback():
+    # Encrypted SG answers a timeout in plaintext. The write uses ignore_errors=True,
+    # so that timeout must raise SessionExpired before a matching readback can succeed.
+    client = _sg_parental_client([_pc_list(False), _pc_list(True)])
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    responses = [_json_response({'data': 'encrypted'}), _json_response(timeout),
+                 _json_response({'data': 'encrypted'})]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        with pytest.raises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+        assert post.call_count == 2
 
 
 def test_sg_parental_controls_raise_session_expired():
