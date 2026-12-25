@@ -73,10 +73,101 @@ def test_luci_other_errors_and_successful_data_are_not_expiry(luci_request):
     assert send({'success': True, 'data': {'errorcode': 'timeout'}}) == {'errorcode': 'timeout'}
 
 
-def test_luci_ignore_errors_preserves_response(luci_request):
+EXPIRY_SHAPES = [
+    {'success': False, 'errorcode': 'timeout'},
+    {'success': False, 'data': {'errorcode': 'timeout'}},
+]
+OTHER_ERRORS = [
+    {'success': False, 'errorcode': 'invalid_request'},
+    {'success': False, 'errorcode': 'invalid_request', 'data': {'errorcode': 'timeout'}},
+]
+
+
+@pytest.mark.parametrize('error', EXPIRY_SHAPES, ids=['top', 'nested'])
+def test_luci_ignore_errors_still_raises_session_expired(luci_request, error):
     _, send = luci_request
-    payload = {'success': False, 'errorcode': 'timeout'}
-    assert send(payload, ignore_errors=True) == payload
+    with pytest.raises(SessionExpired):
+        send(error, ignore_errors=True)
+
+
+@pytest.mark.parametrize('error', OTHER_ERRORS, ids=['top', 'nested_timeout_under_other_code'])
+def test_luci_ignore_errors_preserves_other_errors(luci_request, error):
+    _, send = luci_request
+    assert send(error, ignore_errors=True) == error
+
+
+@pytest.mark.parametrize('ignore_errors', [False, True])
+def test_c6u_encrypted_expiry_with_empty_data(ignore_errors):
+    # "data": "" decrypts to {}, so only the raw envelope shows the expiry.
+    client = _logged(TplinkRouter('http://router.invalid', 'unused'))
+    response = _json_response({'success': False, 'errorcode': 'timeout', 'data': ''})
+    with patch('tplinkrouterc6u.client.c6u.post', return_value=response), \
+            patch.object(client, '_prepare_data', return_value='prepared'):
+        with pytest.raises(SessionExpired):
+            client.request('admin/status?form=all', 'operation=read', ignore_errors=ignore_errors)
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+@pytest.mark.parametrize('outer', [
+    {'success': False, 'errorcode': 'timeout'},
+    {'success': False, 'errorcode': 'timeout', 'data': ''},
+    {'success': False, 'data': {'errorcode': 'timeout'}},
+], ids=['top', 'empty_data', 'nested'])
+def test_device_isolation_raises_session_expired(router_class, outer):
+    # Device Isolation goes through _request_form, which sends ignore_errors=True.
+    client = _logged(router_class('http://router.invalid', 'unused'))
+    with patch('tplinkrouterc6u.client.c6u.post', return_value=_json_response(outer)), \
+            patch.object(client, '_prepare_data', return_value='prepared'):
+        with pytest.raises(SessionExpired):
+            client.get_device_isolation()
+        with pytest.raises(SessionExpired):
+            client.set_device_isolation(True)
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_device_isolation_rejects_success_false_without_errorcode(router_class):
+    client = _logged(router_class('http://router.invalid', 'unused'))
+    with patch('tplinkrouterc6u.client.c6u.post', return_value=_json_response({'success': False})) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'):
+        with pytest.raises(ClientError) as caught:
+            client.get_device_isolation()
+        assert not isinstance(caught.value, SessionExpired)
+        post.reset_mock()
+        with pytest.raises(ClientError):
+            client.set_device_isolation(True)
+        # The rejected write is reported at once, not as a readback mismatch.
+        assert post.call_count == 1
+
+
+@pytest.mark.parametrize('answer', [{'data': ''}, {'success': True, 'data': ''}], ids=['bare', 'success'])
+def test_c6u_encrypted_empty_data_without_error_stays_empty(answer):
+    # Not an error: still {} (an empty isolation list), not the raw envelope.
+    client = _logged(TplinkRouter('http://router.invalid', 'unused'))
+    with patch('tplinkrouterc6u.client.c6u.post', return_value=_json_response(answer)), \
+            patch.object(client, '_prepare_data', return_value='prepared'):
+        assert client.request('admin/status?form=all', 'operation=read', ignore_errors=True) == {}
+        status = client.get_device_isolation()
+    assert status.enable is None
+    assert status.devices == []
+
+
+@pytest.mark.parametrize('answer', [
+    {'success': False, 'data': ''},
+    {'success': False, 'errorcode': 'no such callback', 'data': ''},
+], ids=['success_false', 'errorcode'])
+def test_c6u_encrypted_error_with_empty_data(answer):
+    # "data": "" decrypts to {}; ignore_errors must still hand back the envelope.
+    client = _logged(TplinkRouter('http://router.invalid', 'unused'))
+    with patch('tplinkrouterc6u.client.c6u.post', return_value=_json_response(answer)) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'):
+        assert client.request('admin/status?form=all', 'operation=read', ignore_errors=True) == answer
+        with pytest.raises(ClientError) as caught:
+            client.get_device_isolation()
+        assert not isinstance(caught.value, SessionExpired)
+        post.reset_mock()
+        with pytest.raises(ClientError):
+            client.set_device_isolation(True)
+        assert post.call_count == 1
 
 
 def test_luci_transport_timeout_propagates(luci_request):
@@ -135,10 +226,91 @@ def test_sg_other_errors_and_successful_data_are_not_expiry(sg_request):
     assert send({'success': True, 'data': {'errorcode': 'timeout'}}) == {'errorcode': 'timeout'}
 
 
-def test_sg_ignore_errors_preserves_response(sg_request):
+@pytest.mark.parametrize('error', EXPIRY_SHAPES, ids=['top', 'nested'])
+def test_sg_ignore_errors_still_raises_session_expired(sg_request, error):
     _, send = sg_request
-    payload = {'success': False, 'errorcode': 'timeout'}
-    assert send(payload, ignore_errors=True) == payload
+    with pytest.raises(SessionExpired):
+        send(error, ignore_errors=True)
+
+
+@pytest.mark.parametrize('error', OTHER_ERRORS, ids=['top', 'nested_timeout_under_other_code'])
+def test_sg_ignore_errors_preserves_other_errors(sg_request, error):
+    _, send = sg_request
+    assert send(error, ignore_errors=True) == error
+
+
+def _sg_encrypted_plaintext_answer(payload, **kwargs):
+    """Encrypted SG client getting a plaintext answer with no data field to decrypt."""
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    client._aes_decrypt = Mock(side_effect=AssertionError('nothing to decrypt'))
+    with patch('tplinkrouterc6u.client.sg.post', return_value=_json_response(payload)):
+        return client.request('admin/status?form=all', 'operation=read', **kwargs)
+
+
+def test_sg_encrypted_ignore_errors_plaintext_expiry():
+    with pytest.raises(SessionExpired):
+        _sg_encrypted_plaintext_answer({'success': False, 'errorcode': 'timeout'}, ignore_errors=True)
+
+
+@pytest.mark.parametrize('ignore_errors', [False, True])
+@pytest.mark.parametrize('answer', [
+    {'success': True},
+    {'enable': True},
+    {'success': True, 'data': ''},
+    {'success': True, 'data': {'enable': True}},
+], ids=['success', 'bare_state', 'empty_data', 'non_string_data'])
+def test_sg_encrypted_rejects_unauthenticated_plaintext_state(answer, ignore_errors):
+    # Plaintext is not authenticated in encrypted mode, so it never counts as data.
+    with pytest.raises(ClientError) as caught:
+        _sg_encrypted_plaintext_answer(answer, ignore_errors=ignore_errors)
+    assert not isinstance(caught.value, SessionExpired)
+
+
+@pytest.mark.parametrize('answer', [
+    {'success': False},
+    {'success': False, 'errorcode': 'no such callback', 'data': ''},
+    {'errorcode': 'no such callback', 'data': None},
+], ids=['success_false', 'errorcode_empty_data', 'errorcode_null_data'])
+def test_sg_encrypted_ignore_errors_returns_plaintext_error(answer):
+    assert _sg_encrypted_plaintext_answer(answer, ignore_errors=True) == answer
+    with pytest.raises(ClientError) as caught:
+        _sg_encrypted_plaintext_answer(answer)
+    assert not isinstance(caught.value, SessionExpired)
+
+
+def test_sg_encrypted_expiry_with_empty_data():
+    with pytest.raises(SessionExpired):
+        _sg_encrypted_plaintext_answer(
+            {'success': False, 'errorcode': 'timeout', 'data': ''}, ignore_errors=True)
+
+
+def test_sg_device_isolation_ignores_plaintext_state():
+    # A forged plaintext {"enable": true} must not become the Device Isolation state.
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    client._aes_decrypt = Mock(side_effect=AssertionError('nothing to decrypt'))
+    with patch('tplinkrouterc6u.client.sg.post', return_value=_json_response({'enable': True})):
+        with pytest.raises(ClientError):
+            client.get_device_isolation()
+        with pytest.raises(ClientError):
+            client.set_device_isolation(True)
+
+
+def test_sg_device_isolation_rejects_plaintext_success_false():
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    with patch('tplinkrouterc6u.client.sg.post', return_value=_json_response({'success': False})) as post:
+        with pytest.raises(ClientError) as caught:
+            client.get_device_isolation()
+        assert not isinstance(caught.value, SessionExpired)
+        post.reset_mock()
+        with pytest.raises(ClientError):
+            client.set_device_isolation(True)
+        assert post.call_count == 1
 
 
 def test_sg_transport_timeout_propagates(sg_request):
