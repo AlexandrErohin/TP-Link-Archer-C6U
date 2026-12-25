@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED]
+## [5.48.0] - 2026-12-25
 
 ### Added
 
