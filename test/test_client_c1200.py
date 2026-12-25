@@ -1744,6 +1744,20 @@ class TestTPLinkC5400XLogin(TestCase):
         with self.assertRaises(NotImplementedError):
             c1200.reboot_mesh_node('5C-E9-31-27-C4-46')
 
+    def test_parental_controls_not_supported(self) -> None:
+        # Inherits TplinkBaseRouter; patrol_* forms were not confirmed on these firmwares.
+        client = TplinkC5400XRouter('http://192.168.0.1', 'x' * 200)
+        with self.assertRaises(NotImplementedError):
+            client.get_parental_controls()
+        with self.assertRaises(NotImplementedError):
+            client.set_parental_control_internet_blocked('0', True)
+
+        c1200 = TplinkC1200Router('http://192.168.0.1', 'pwd')
+        with self.assertRaises(NotImplementedError):
+            c1200.get_parental_controls()
+        with self.assertRaises(NotImplementedError):
+            c1200.set_parental_control_internet_blocked('0', True)
+
     def test_get_encrypted_password_passthrough_for_long_password(self) -> None:
         password = 'x' * 200
         client = TplinkC5400XRouter('http://192.168.0.1', password)

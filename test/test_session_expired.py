@@ -215,6 +215,29 @@ def test_parental_write_session_expired_on_readback(router_class):
             client.set_parental_control_internet_blocked('0', True)
 
 
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_parental_write_session_expired_is_not_swallowed(router_class):
+    # If the write itself raises SessionExpired, a later successful readback of the new
+    # flag must not turn the call into success.
+    client = _logged(router_class('http://router.invalid', 'unused'))
+    calls = []
+
+    def request(path, data, ignore_response=False, ignore_errors=False):
+        calls.append(path)
+        if 'patrol_owner_list' in path:
+            blocked = len([p for p in calls if 'patrol_owner_list' in p]) > 1
+            return [{'owner_id': '0', 'name': 'Kids', 'internet_blocked': blocked}]
+        raise SessionExpired('write expired')
+
+    client.request = request
+    with pytest.raises(SessionExpired):
+        client.set_parental_control_internet_blocked('0', True)
+    assert calls == [
+        'admin/smart_network?form=patrol_owner_list',
+        'admin/smart_network?form=patrol_owner_block',
+    ]
+
+
 def _sg_parental_client(decrypted):
     client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
     client._aes_encrypt = Mock(return_value='encrypted')

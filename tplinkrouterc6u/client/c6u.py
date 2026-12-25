@@ -1472,7 +1472,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         """Basic → Parental Controls profiles with their devices and time limits.
 
         Verified on Archer C6 v2.0 fw 1.3.7, which sends ``owner_id`` and the minute
-        values as strings and the flags as JSON bools.
+        values as strings and the flags as JSON bools. Bedtime fields follow that
+        C6 workday/weekend shape; Archer AX ``mon_time``…``sun_time`` hour masks
+        are not mapped and stay ``None``.
         """
         profiles = []
         for item in self._load_parental_profile_rows():
@@ -1516,7 +1518,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         Same request as the web UI's Internet Access button. The profile list is read
         before and after: ``ClientException`` for an unknown ``owner_id`` or when the
         router did not store the value, ``ClientError`` when the readback flag is unreadable,
-        ``SessionExpired`` when the session ran out.
+        ``SessionExpired`` when the session ran out, including when the write itself
+        reports an expired session.
 
         Transport errors (e.g. a read timeout on the write) propagate unmasked, as in the other
         setters, and leave the outcome unconfirmed: the router may already have applied it. The
@@ -1531,12 +1534,16 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         # raises SessionExpired if the session ran out around the write. A ClientError from
         # the write is kept for the same reason: TplinkRouterSG.request() raises one even
         # with ignore_errors when the answer has no encrypted data block.
+        # SessionExpired is a ClientError subclass; swallowing it would let a later
+        # readback that already shows the new flag report success on an expired session.
         try:
             answer = self.request(self._url_parental_owner_block, urlencode({
                 'operation': 'write',
                 'owner_id': owner_id,
                 'internet_blocked': 'true' if blocked else 'false',
             }), ignore_errors=True)
+        except SessionExpired:
+            raise
         except ClientError as error:
             answer = error
 

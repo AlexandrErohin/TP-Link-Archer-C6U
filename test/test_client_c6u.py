@@ -30,7 +30,7 @@ from tplinkrouterc6u import (
     ParentalControlDevice,
     RouterPortStatus,
 )
-from tplinkrouterc6u.common.exception import ClientError
+from tplinkrouterc6u.common.exception import ClientError, SessionExpired
 
 
 class TestTPLinkClient(TestCase):
@@ -2517,7 +2517,7 @@ class TestTPLinkClient(TestCase):
     }
 
     def _parental_router(self, rows: list | dict | None = None, drop_writes: bool = False,
-                         list_error: str | None = None):
+                         list_error: str | None = None, write_exc: Exception | None = None):
         """Return (client, calls, table) for admin/smart_network patrol forms."""
         calls = []
         table = rows if isinstance(rows, dict) else [
@@ -2544,6 +2544,8 @@ class TestTPLinkClient(TestCase):
                         for row in table:
                             if row['owner_id'] == body['owner_id']:
                                 row['internet_blocked'] = body['internet_blocked'] == 'true'
+                    if write_exc is not None:
+                        raise write_exc
                     return {}
                 raise AssertionError('unexpected request {} {}'.format(path, data))
 
@@ -2582,6 +2584,21 @@ class TestTPLinkClient(TestCase):
         self.assertIsNone(profile.internet_blocked)
         self.assertEqual(profile.devices, [])
         self.assertIsNone(profile.workday_daily_time)
+        self.assertIsNone(profile.weekend_bed_time_enable)
+
+    def test_get_parental_controls_ax_hour_masks_leave_bedtime_none(self) -> None:
+        # Archer AX patrol_owner_list stores Allowed Time as mon_time…sun_time, not C6 bedtime minutes.
+        row = {
+            'owner_id': '0', 'name': 'Tablet', 'internet_blocked': False,
+            'enable_workday_time_limit': True, 'workday_daily_time': '120',
+            'mon_time': [1] * 24, 'sun_time': [0] * 24,
+        }
+        client, _, _ = self._parental_router(rows=[row])
+        profile = client.get_parental_controls()[0]
+        self.assertIs(profile.workday_time_limit_enable, True)
+        self.assertEqual(profile.workday_daily_time, 120)
+        self.assertIsNone(profile.workday_bed_time_enable)
+        self.assertIsNone(profile.workday_bed_time_begin)
         self.assertIsNone(profile.weekend_bed_time_enable)
 
     def test_get_parental_controls_empty(self) -> None:
@@ -2637,6 +2654,16 @@ class TestTPLinkClient(TestCase):
         client, _, _ = self._parental_router(rows=[row], drop_writes=True)
         with self.assertRaises(ClientError):
             client.set_parental_control_internet_blocked('0', True)
+
+    def test_set_parental_control_internet_blocked_write_session_expired(self) -> None:
+        # The write may already have stored the flag; SessionExpired must still surface.
+        row = dict(self.PC_PROFILE_ROW, internet_blocked=False)
+        client, calls, table = self._parental_router(
+            rows=[row], write_exc=SessionExpired('session expired'))
+        with self.assertRaises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+        self.assertIs(table[0]['internet_blocked'], True)
+        self.assertEqual(len(calls), 2)
 
     # Port status from Archer BE230 v1.2 (TplinkRouterV1_11); see issue #274.
     # lan1 is unconnected but the firmware still fills speed=10 / duplex=HALF.

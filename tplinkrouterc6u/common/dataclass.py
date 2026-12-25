@@ -390,7 +390,9 @@ class ParentalControlProfile:
     """A Parental Controls profile (Basic → Parental Controls, ``patrol_owner_list``).
 
     Time values are minutes as the firmware stores them; a field the firmware
-    omitted or sent unreadable stays ``None``.
+    omitted or sent unreadable stays ``None``. Bedtime fields are the C6-style
+    workday/weekend minutes. Archer AX ``mon_time``…``sun_time`` hour masks are
+    not part of this object.
     """
     owner_id: str
     name: str

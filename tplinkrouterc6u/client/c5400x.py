@@ -165,6 +165,15 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         raise NotImplementedError(
             '{} does not support reboot_mesh_node'.format(type(self).__name__))
 
+    def get_parental_controls(self) -> list:
+        # Inherited from TplinkBaseRouter; these firmwares were not shown to serve patrol_* forms.
+        raise NotImplementedError(
+            '{} does not support get_parental_controls'.format(type(self).__name__))
+
+    def set_parental_control_internet_blocked(self, owner_id: str, blocked: bool) -> None:
+        raise NotImplementedError(
+            '{} does not support set_parental_control_internet_blocked'.format(type(self).__name__))
+
     def supports(self) -> bool:
         # Provider keeps the web-encrypted path for auto-detect; plain passwords go through
         # TplinkC1200Router (PKCS#1 fallback). Direct use of this class accepts a plain password.

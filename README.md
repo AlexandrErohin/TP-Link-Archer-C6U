@@ -234,8 +234,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
 | get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
 | set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match |   |
-| get_parental_controls |   | Basic → Parental Controls profiles with their devices, Internet pause flag and time limits (`smart_network` patrol forms; C6U / SG / AX72 / V1_11). Missing optional fields stay `None`. Verified on Archer C6 v2.0 | [[ParentalControlProfile]](#parental_control_profile) |
-| set_parental_control_internet_blocked | owner_id: str, blocked: bool | Pause (`True`) or resume Internet access of a Parental Controls profile, like the web UI button (C6U / SG / AX72 / V1_11). Re-reads afterwards. `ClientException` for an unknown `owner_id` or when the value was not stored; `ClientError` if the readback flag is unreadable. Verified on Archer C6 v2.0 |   |
+| get_parental_controls |   | Basic → Parental Controls profiles with their devices, Internet pause flag and time limits (`smart_network` patrol forms; C6U / SG / AX72 / V1_11). Missing optional fields stay `None`. Bedtime fields are the C6 workday/weekend minutes; Archer AX `mon_time`…`sun_time` hour masks are not mapped. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` | [[ParentalControlProfile]](#parental_control_profile) |
+| set_parental_control_internet_blocked | owner_id: str, blocked: bool | Pause (`True`) or resume Internet access of a Parental Controls profile, like the web UI button (C6U / SG / AX72 / V1_11). Re-reads afterwards. `ClientException` for an unknown `owner_id` or when the value was not stored; `ClientError` if the readback flag is unreadable; `SessionExpired` if the session ran out on the read or the write. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
 | set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
@@ -538,12 +538,12 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | workday_daily_time | workday daily time limit, minutes | int, None |
 | weekend_time_limit_enable | daily time limit on weekends is on | bool, None |
 | weekend_daily_time | weekend daily time limit, minutes | int, None |
-| workday_bed_time_enable | workday bedtime is on | bool, None |
-| workday_bed_time_begin | workday bedtime start, minutes as stored by the firmware | int, None |
-| workday_bed_time_end | workday bedtime end, minutes as stored by the firmware | int, None |
-| weekend_bed_time_enable | weekend bedtime is on | bool, None |
-| weekend_bed_time_begin | weekend bedtime start, minutes as stored by the firmware | int, None |
-| weekend_bed_time_end | weekend bedtime end, minutes as stored by the firmware | int, None |
+| workday_bed_time_enable | C6-style workday bedtime is on; `None` when the firmware omits the field (Archer AX hour masks are not mapped) | bool, None |
+| workday_bed_time_begin | C6-style workday bedtime start, minutes as stored by the firmware | int, None |
+| workday_bed_time_end | C6-style workday bedtime end, minutes as stored by the firmware | int, None |
+| weekend_bed_time_enable | C6-style weekend bedtime is on; `None` when the firmware omits the field | bool, None |
+| weekend_bed_time_begin | C6-style weekend bedtime start, minutes as stored by the firmware | int, None |
+| weekend_bed_time_end | C6-style weekend bedtime end, minutes as stored by the firmware | int, None |
 
 ### <a id="parental_control_device">ParentalControlDevice</a>
 | Field | Description | Type |
