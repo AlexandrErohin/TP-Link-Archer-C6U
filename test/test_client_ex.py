@@ -1958,6 +1958,31 @@ class TestTPLinkEXClient(TestCase):
 
         self.assertEqual([message.id for message in client.get_sms()], list(range(1, 11)))
 
+    def test_get_sms_empty_after_page_selected(self) -> None:
+        # SET may answer with an empty body; an empty inbox still reports totalNumber 0 after GO
+        class TPLinkEXClientTest(TPLinkEXClient):
+            page = 0
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                request = loads(data_str)
+                if request['oid'] == 'DEV2_LTE_SMS_RECVMSGBOX':
+                    if request['operation'] == 'so':
+                        self.page = int(request['data']['pageNumber'])
+                        return 200, ''
+                    return 200, dumps({'data': {'totalNumber': '0', 'pageNumber': str(self.page)}})
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        self.assertEqual(client.get_sms(), [])
+        self.assertEqual(client.page, 1)
+
+    def test_get_sms_missing_box_slot(self) -> None:
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def req_act(self, acts):
+                return '', [None]
+
+        self.assertEqual(TPLinkEXClientTest('', '').get_sms(), [])
+
     def test_get_sms_empty(self) -> None:
         DEV2_LTE_SMS_RECVMSGBOX = ('{"data":{"totalNumber":"0","unreadNumber":"0","pageNumber":"0",'
                                    '"amountPerPage":"0","stack":"0,0,0,0,0,0"},"operation":"go",'

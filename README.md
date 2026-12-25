@@ -288,9 +288,9 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. On C6U / SG family the write uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope |   |
 | send_sms | phone_number: str, message: str | Send sms for LTE routers |   |
 | send_ussd | command: str | Send USSD command for LTE routers | str |
-| get_sms | | Get sms messages from the first page for LTE routers | [[SMS]](#sms) |
-| set_sms_read | sms: [SMS](#sms) | Set sms message read from the first page for LTE routers |   |
-| delete_sms | sms: [SMS](#sms) | Delete sms message from the first page for LTE routers |   |
+| get_sms | | Get SMS messages for LTE routers. EX reads every inbox page after selecting page 1; MR returns the first page | [[SMS]](#sms) |
+| set_sms_read | sms: [SMS](#sms) | Mark an SMS as read. EX looks the message up across inbox pages; MR sets the message by index |   |
+| delete_sms | sms: [SMS](#sms) | Delete an SMS. EX looks the message up across inbox pages; MR deletes by index |   |
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
 | get_lte_serving_cells | | Get serving cells info for EX series routers; for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |

@@ -967,7 +967,9 @@ class TPLinkEXClient(TPLinkMRClientBase):
         ]
         _, values = self.req_act(acts)
 
-        total_number = int(values[1]['totalNumber']) if values[1] else 0
+        # Slot 0 is SET (often no data → None); slot 1 is the GO box, including totalNumber.
+        box = values[1] if len(values) > 1 else None
+        total_number = int(box['totalNumber']) if box else 0
         if total_number == 0:
             return []
 
