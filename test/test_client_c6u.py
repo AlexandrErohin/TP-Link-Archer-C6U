@@ -3631,7 +3631,10 @@ class TestTPLinkClient(TestCase):
 
     def test_set_vpn_client_device(self) -> None:
         device_list = [
-            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other', 'access': 'on'},
+            {
+                'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other',
+                'access': 'on', 'server_des': 'VPN A', 'server_key': 'key-a',
+            },
             {'mac': '11:22:33:44:55:66', 'name': 'DeviceB', 'client_type': 'other', 'access': 'off'},
         ]
         router_class = self.router_class
@@ -3650,10 +3653,14 @@ class TestTPLinkClient(TestCase):
         parsed = dict(parse_qsl(client.captured_data))
         self.assertEqual(parsed.get('operation'), 'update')
         self.assertEqual(parsed.get('key'), 'AA:BB:CC:DD:EE:FF')  # raw API format
-        new_obj = loads(parsed['new'])
-        old_obj = loads(parsed['old'])
-        self.assertEqual(new_obj['access'], 'off')
-        self.assertEqual(old_obj['access'], 'on')
+        self.assertEqual(parsed.get('name'), 'DeviceA')
+        self.assertEqual(parsed.get('mac'), 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(parsed.get('access'), 'off')
+        self.assertEqual(parsed.get('client_type'), 'other')
+        self.assertEqual(parsed.get('server_des'), 'VPN A')
+        self.assertEqual(parsed.get('server_key'), 'key-a')
+        self.assertNotIn('new', parsed)
+        self.assertNotIn('old', parsed)
 
     def test_set_vpn_client_device_not_found_raises(self) -> None:
         device_list = [
@@ -3954,3 +3961,54 @@ class TestIPv4ListEnvelope(TestCase):
         self.assertEqual(len(client.get_ipv4_dhcp_leases()), 1)
         mock_request.return_value = {'dhcp_clients': [lease]}
         self.assertEqual(len(client.get_ipv4_dhcp_leases()), 1)
+
+
+class TestJsonRequestPayload(TestCase):
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_device_update_keeps_blank_fields(self, mock_post: Mock) -> None:
+        """Flat VPN fields must survive JSON transport even when empty."""
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': '',
+             'access': 'on', 'server_des': '', 'server_key': ''},
+        ]}
+        update = Mock()
+        update.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, update]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        body = loads(mock_post.call_args_list[1].kwargs['data'])
+        self.assertEqual(body['operation'], 'update')
+        self.assertEqual(body['access'], 'off')
+        self.assertEqual(body['client_type'], '')
+        self.assertEqual(body['server_des'], '')
+        self.assertEqual(body['server_key'], '')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_device_update_quotes_url_params(self, mock_post: Mock) -> None:
+        """Delimiter characters in flat fields must not break the URL query."""
+        load = Mock()
+        load.json.return_value = {'success': True, 'data': [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'TV#1&x=2', 'client_type': '',
+             'access': 'on', 'server_des': '', 'server_key': ''},
+        ]}
+        update = Mock()
+        update.json.return_value = {'success': True, 'data': {}}
+        mock_post.side_effect = [load, update]
+        client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        url = mock_post.call_args_list[1].args[0]
+        query = dict(parse_qsl(url.split('?', 1)[1], keep_blank_values=True))
+        self.assertEqual(query['name'], 'TV#1&x=2')
+        self.assertEqual(query['access'], 'off')
+        self.assertEqual(query['server_des'], '')

@@ -5,7 +5,7 @@ from json import loads
 from urllib.parse import urlencode
 from requests import post, Response
 from logging import Logger
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 from json import dumps
 from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
@@ -1815,14 +1815,17 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             None)
         if target is None:
             raise ClientException('Device not found in VPN whitelist: {}'.format(mac))
-        old = dict(target)
-        new = dict(target)
-        new['access'] = 'on' if enable else 'off'
+        # The vpn_user_list update expects flat fields (as sent by the web UI),
+        # not the old/new JSON envelope used by other LuCI forms.
         payload = urlencode({
             'operation': 'update',
             'key': target['mac'],
-            'new': dumps(new),
-            'old': dumps(old),
+            'name': target.get('name', ''),
+            'mac': target['mac'],
+            'access': 'on' if enable else 'off',
+            'client_type': target.get('client_type', ''),
+            'server_des': target.get('server_des', ''),
+            'server_key': target.get('server_key', ''),
         })
         self.request(self._url_vpn_client_user_list, payload)
 
@@ -1891,11 +1894,13 @@ class TplinkRouterJson(TplinkBaseRouter):
         # for firmware/dhcp/vpn. Other keys stay in the body if already on the path.
         if isinstance(data, str) and '=' in data:
             try:
-                parsed = dict(parse_qsl(data))
+                # content is like "operation=read&form=..."
+                # Parse to dict; keep explicit blanks so callers can send empty fields.
+                parsed = dict(parse_qsl(data, keep_blank_values=True))
 
                 for key, value in parsed.items():
                     if f'{key}=' not in path:
-                        path += f"&{key}={value}"
+                        path += f"&{key}={quote(value, safe='')}"
 
                 data = dumps(parsed)
             except Exception:
