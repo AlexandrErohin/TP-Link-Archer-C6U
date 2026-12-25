@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 import pytest
@@ -328,6 +329,99 @@ def test_sg_outer_timeout_when_decrypt_fails():
     with patch('tplinkrouterc6u.client.sg.post', return_value=response):
         with pytest.raises(SessionExpired):
             client.request('admin/status?form=all', 'operation=read')
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+@pytest.mark.parametrize('outer', [
+    {'success': False, 'errorcode': 'timeout'},
+    {'success': False, 'errorcode': 'timeout', 'data': ''},
+    {'success': False, 'data': {'errorcode': 'timeout'}},
+], ids=['top', 'empty_data', 'nested'])
+def test_parental_controls_raise_session_expired(router_class, outer):
+    client = _logged(router_class('http://router.invalid', 'unused'))
+    with patch('tplinkrouterc6u.client.c6u.post', return_value=_json_response(outer)) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'):
+        with pytest.raises(SessionExpired):
+            client.get_parental_controls()
+        with pytest.raises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+        # The write is never sent when the pre-write profile read expires.
+        assert post.call_count == 2
+
+
+def _parental_send(router_class, answers):
+    """Client whose real request() gets ``answers`` in turn (encrypted for TplinkRouter)."""
+    client = _logged(router_class('http://router.invalid', 'unused'))
+    if router_class is TplinkRouter:
+        responses = [_json_response({'data': 'encrypted'}) for _ in answers]
+        decrypt = patch.object(client._encryption, 'aes_decrypt',
+                               side_effect=[json.dumps(a) for a in answers])
+    else:
+        responses = [_json_response(a) for a in answers]
+        decrypt = nullcontext()
+    return client, responses, decrypt
+
+
+def _pc_list(blocked):
+    return {'success': True, 'data': [{'owner_id': '0', 'name': 'Kids', 'internet_blocked': blocked}]}
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_parental_write_accepts_success_without_data(router_class):
+    # Archer C6 v2.0 answers patrol_owner_block with {"success": true} and no data block.
+    client, responses, decrypt = _parental_send(
+        router_class, [_pc_list(False), {'success': True}, _pc_list(True)])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        client.set_parental_control_internet_blocked('0', True)
+    assert post.call_count == 3
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_parental_write_session_expired_on_readback(router_class):
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _parental_send(router_class, [_pc_list(False), timeout, timeout])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses), \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+
+
+def _sg_parental_client(decrypted):
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    client._aes_decrypt = Mock(side_effect=[json.dumps(d) for d in decrypted])
+    return client
+
+
+def test_sg_parental_write_without_data_block_uses_readback():
+    # sg.request() raises ClientError for a plaintext answer even with ignore_errors.
+    client = _sg_parental_client([_pc_list(False), _pc_list(True)])
+    responses = [_json_response({'data': 'encrypted'}), _json_response({'success': True}),
+                 _json_response({'data': 'encrypted'})]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        client.set_parental_control_internet_blocked('0', True)
+    assert post.call_count == 3
+
+
+def test_sg_parental_write_session_expired_on_readback():
+    client = _sg_parental_client([_pc_list(False)])
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    responses = [_json_response({'data': 'encrypted'}), _json_response(timeout), _json_response(timeout)]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses):
+        with pytest.raises(SessionExpired):
+            client.set_parental_control_internet_blocked('0', True)
+
+
+def test_sg_parental_controls_raise_session_expired():
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    response = _json_response({'success': False, 'errorcode': 'timeout'})
+    with patch('tplinkrouterc6u.client.sg.post', return_value=response):
+        with pytest.raises(SessionExpired):
+            client.get_parental_controls()
 
 
 def test_mesh_first_probe_does_not_latch_on_real_session_expired():

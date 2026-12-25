@@ -370,6 +370,45 @@ class DeviceIsolationStatus:
 
 
 @dataclass
+class ParentalControlDevice:
+    """A device assigned to a Parental Controls profile (``smart_network`` patrol forms)."""
+    _macaddr: EUI48
+    hostname: str = ''
+    client_type: str | None = None
+
+    @property
+    def macaddr(self):
+        return str(self._macaddr)
+
+    @property
+    def macaddress(self):
+        return self._macaddr
+
+
+@dataclass
+class ParentalControlProfile:
+    """A Parental Controls profile (Basic → Parental Controls, ``patrol_owner_list``).
+
+    Time values are minutes as the firmware stores them; a field the firmware
+    omitted or sent unreadable stays ``None``.
+    """
+    owner_id: str
+    name: str
+    internet_blocked: bool | None
+    devices: list[ParentalControlDevice] = field(default_factory=list)
+    workday_time_limit_enable: bool | None = None
+    workday_daily_time: int | None = None
+    weekend_time_limit_enable: bool | None = None
+    weekend_daily_time: int | None = None
+    workday_bed_time_enable: bool | None = None
+    workday_bed_time_begin: int | None = None
+    workday_bed_time_end: int | None = None
+    weekend_bed_time_enable: bool | None = None
+    weekend_bed_time_begin: int | None = None
+    weekend_bed_time_end: int | None = None
+
+
+@dataclass
 class IPv4ReservationsInfo:
     """IPv4 reservation table plus the capacity the router reports for it.
 
