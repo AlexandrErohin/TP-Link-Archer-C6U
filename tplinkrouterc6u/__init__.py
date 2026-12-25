@@ -80,6 +80,8 @@ from tplinkrouterc6u.common.dataclass import (
     BlockedDevice,
     DeviceIsolationStatus,
     IsolatedDevice,
+    ParentalControlProfile,
+    ParentalControlDevice,
     BlockedThreats,
     IpMacBinding,
     FirmwareUpdate,

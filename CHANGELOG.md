@@ -5,6 +5,7 @@
 ### Added
 
 - **TL-WA850RE:** `TplinkWA850RERouter` for TP-Link TL-WA850RE v5.0 (firmware 1.0.0 Build 20181107 Rel. 73626). Same cookie/nonce MD5 login as RE365, served from `/data/`. Detection uses the inherited login-based `supports()`. `get_status()` reports firmware, LAN MAC and Wi-Fi associations; `wifi_5g_enable` stays `None` because the model is 2.4 GHz only. Live tests confirmed login, firmware and LAN MAC; the Wi-Fi client list follows the firmware sample `status.json` and was not confirmed on hardware. `reboot` / `set_wifi` / `get_ipv4_status` raise `NotImplementedError`. ([#310](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/310)).
+- **C6U / SG / AX72 / V1_11:** `get_parental_controls()` lists Basic → Parental Controls profiles (`smart_network?form=patrol_owner_list`) as `ParentalControlProfile` with devices, Internet pause flag and workday/weekend time limits; missing optional fields stay `None`. `set_parental_control_internet_blocked(owner_id, blocked)` pauses or resumes a profile's Internet access (`patrol_owner_block`) and re-reads the list; `ClientException` for an unknown profile or a value the router did not store. Read and pause/resume verified on Archer C6 v2.0 fw 1.3.7. ([#312](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/312)).
 
 ### Fixed
 

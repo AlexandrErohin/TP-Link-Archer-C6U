@@ -32,6 +32,8 @@ from tplinkrouterc6u.common.dataclass import (
     BlockedDevice,
     DeviceIsolationStatus,
     IsolatedDevice,
+    ParentalControlProfile,
+    ParentalControlDevice,
     RouterPortStatus,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
@@ -367,6 +369,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         # so a write sent to ``...&operation=read`` would silently become a read.
         self._url_device_isolation_enable = 'admin/iot_security?form=enable'
         self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
+        self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
+        self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
         self._headers_request = {'Referer': referer, 'Origin': self.host}
         self._headers_login = {'Referer': referer, 'Content-Type': 'application/x-www-form-urlencoded'}
@@ -1445,6 +1449,104 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
+
+    def _load_parental_profile_rows(self) -> list:
+        # Plain request(): these forms answer with the success envelope, and without
+        # ignore_errors request() turns every errorcode=timeout shape into SessionExpired.
+        rows = self._as_list(
+            self.request(self._url_parental_owner_list, 'operation=load'),
+            'list', 'Parental Controls profile list')
+        for item in rows:
+            if not isinstance(item, dict) or item.get('owner_id') in (None, ''):
+                raise ClientError('Parental Controls profile without owner_id: {!r}'.format(item))
+        return rows
+
+    @staticmethod
+    def _find_parental_profile(rows: list, owner_id: str) -> dict | None:
+        for item in rows:
+            if str(item['owner_id']) == owner_id:
+                return item
+        return None
+
+    def get_parental_controls(self) -> list[ParentalControlProfile]:
+        """Basic → Parental Controls profiles with their devices and time limits.
+
+        Verified on Archer C6 v2.0 fw 1.3.7, which sends ``owner_id`` and the minute
+        values as strings and the flags as JSON bools.
+        """
+        profiles = []
+        for item in self._load_parental_profile_rows():
+            devices = []
+            for client in self._mesh_item_list(item.get('client_list')):
+                if not isinstance(client, dict) or not client.get('mac'):
+                    continue
+                mac = get_mac(client['mac'])
+                if str(mac) == '00-00-00-00-00-00':
+                    continue
+                devices.append(ParentalControlDevice(
+                    mac, client.get('name') or '', client.get('client_type') or None))
+
+            def flag(field: str) -> bool | None:
+                return self._status_flag(item, field, required=False)
+
+            def minutes(field: str) -> int | None:
+                return self._mesh_optional_int(item.get(field))
+
+            profiles.append(ParentalControlProfile(
+                owner_id=str(item['owner_id']),
+                name=item.get('name') or '',
+                internet_blocked=flag('internet_blocked'),
+                devices=devices,
+                workday_time_limit_enable=flag('enable_workday_time_limit'),
+                workday_daily_time=minutes('workday_daily_time'),
+                weekend_time_limit_enable=flag('enable_weekend_time_limit'),
+                weekend_daily_time=minutes('weekend_daily_time'),
+                workday_bed_time_enable=flag('enable_workday_bed_time'),
+                workday_bed_time_begin=minutes('workday_bed_time_begin'),
+                workday_bed_time_end=minutes('workday_bed_time_end'),
+                weekend_bed_time_enable=flag('enable_weekend_bed_time'),
+                weekend_bed_time_begin=minutes('weekend_bed_time_begin'),
+                weekend_bed_time_end=minutes('weekend_bed_time_end'),
+            ))
+        return profiles
+
+    def set_parental_control_internet_blocked(self, owner_id: str, blocked: bool) -> None:
+        """Pause (``blocked=True``) or resume Internet access of a Parental Controls profile.
+
+        Same request as the web UI's Internet Access button. The profile list is read
+        before and after: ``ClientException`` for an unknown ``owner_id`` or when the
+        router did not store the value, ``ClientError`` when the readback flag is unreadable,
+        ``SessionExpired`` when the session ran out.
+
+        Transport errors (e.g. a read timeout on the write) propagate unmasked, as in the other
+        setters, and leave the outcome unconfirmed: the router may already have applied it. The
+        write sets an absolute value, so retrying the same call (after re-login if needed) is safe.
+        """
+        owner_id = str(owner_id)
+        if self._find_parental_profile(self._load_parental_profile_rows(), owner_id) is None:
+            raise ClientException('Unknown Parental Controls profile {!r}'.format(owner_id))
+
+        # Archer C6 v2.0 answers the write with {"success": true} and no data block, which
+        # plain request() rejects. The readback below decides, and as a plain request it
+        # raises SessionExpired if the session ran out around the write. A ClientError from
+        # the write is kept for the same reason: TplinkRouterSG.request() raises one even
+        # with ignore_errors when the answer has no encrypted data block.
+        try:
+            answer = self.request(self._url_parental_owner_block, urlencode({
+                'operation': 'write',
+                'owner_id': owner_id,
+                'internet_blocked': 'true' if blocked else 'false',
+            }), ignore_errors=True)
+        except ClientError as error:
+            answer = error
+
+        stored = self._find_parental_profile(self._load_parental_profile_rows(), owner_id)
+        if stored is None:
+            raise ClientException('Parental Controls profile {!r} disappeared after the write'.format(owner_id))
+        if self._status_flag(stored, 'internet_blocked') != blocked:
+            raise ClientException(
+                'Router did not store internet_blocked={} for profile {!r}; write answer {!r}'.format(
+                    blocked, owner_id, answer))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).

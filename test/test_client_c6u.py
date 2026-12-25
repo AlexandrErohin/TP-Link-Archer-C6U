@@ -26,6 +26,8 @@ from tplinkrouterc6u import (
     BlockedDevice,
     DeviceIsolationStatus,
     IsolatedDevice,
+    ParentalControlProfile,
+    ParentalControlDevice,
     RouterPortStatus,
 )
 from tplinkrouterc6u.common.exception import ClientError
@@ -2486,6 +2488,155 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException) as ctx:
             client.set_device_isolation(True)
         self.assertIn('did not store', str(ctx.exception))
+
+    PC_LIST_PATH = 'admin/smart_network?form=patrol_owner_list'
+    PC_BLOCK_PATH = 'admin/smart_network?form=patrol_owner_block'
+    # Archer C6 v2.0 fw 1.3.7: owner_id and minutes as strings, flags as JSON bools.
+    PC_PROFILE_ROW = {
+        'workday_bed_time_begin': '0',
+        'weekend_daily_time': '120',
+        'client_list': [
+            {'mac': '02-00-00-00-00-01', 'name': 'Hue', 'device_id': '020000000001',
+             'owner_id': '0', 'client_type': 'other'},
+            {'mac': '02-00-00-00-00-02', 'name': 'Phone', 'device_id': '020000000002',
+             'owner_id': '0', 'client_type': 'phone'},
+        ],
+        'enable_workday_bed_time': False,
+        'workday_daily_time': '90',
+        'workday_bed_time_end': '720',
+        'website_list': {},
+        'weekend_bed_time_begin': '0',
+        'internet_blocked': True,
+        'weekend_bed_time_end': '720',
+        'name': 'Kids',
+        'enable_weekend_bed_time': False,
+        'enable_weekend_time_limit': True,
+        'enable_workday_time_limit': False,
+        'owner_id': '0',
+        'key': '0',
+    }
+
+    def _parental_router(self, rows: list | dict | None = None, drop_writes: bool = False,
+                         list_error: str | None = None):
+        """Return (client, calls, table) for admin/smart_network patrol forms."""
+        calls = []
+        table = rows if isinstance(rows, dict) else [
+            dict(r) for r in (rows if rows is not None else [self.PC_PROFILE_ROW])]
+        router_class = self.router_class
+        list_path = self.PC_LIST_PATH
+        block_path = self.PC_BLOCK_PATH
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | list | None:
+                calls.append((path, data))
+                body = dict(parse_qsl(data))
+                op = body.get('operation')
+                if path == list_path:
+                    if list_error is not None:
+                        # What plain request() raises for an error envelope.
+                        raise ClientError('Response with error; errorcode {}'.format(list_error))
+                    if op != 'load':
+                        raise AssertionError('unexpected list operation {}'.format(op))
+                    return table if isinstance(table, dict) else [dict(r) for r in table]
+                if path == block_path and op == 'write':
+                    if not drop_writes:
+                        for row in table:
+                            if row['owner_id'] == body['owner_id']:
+                                row['internet_blocked'] = body['internet_blocked'] == 'true'
+                    return {}
+                raise AssertionError('unexpected request {} {}'.format(path, data))
+
+        return TPLinkRouterTest('', ''), calls, table
+
+    def test_get_parental_controls(self) -> None:
+        client, calls, _ = self._parental_router()
+        profiles = client.get_parental_controls()
+        self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
+        self.assertNotIn('operation=', self.PC_LIST_PATH)
+        self.assertEqual(len(profiles), 1)
+        profile = profiles[0]
+        self.assertIsInstance(profile, ParentalControlProfile)
+        self.assertEqual(profile.owner_id, '0')
+        self.assertEqual(profile.name, 'Kids')
+        self.assertIs(profile.internet_blocked, True)
+        self.assertEqual([d.macaddr for d in profile.devices], ['02-00-00-00-00-01', '02-00-00-00-00-02'])
+        self.assertIsInstance(profile.devices[0], ParentalControlDevice)
+        self.assertEqual(profile.devices[1].hostname, 'Phone')
+        self.assertEqual(profile.devices[1].client_type, 'phone')
+        self.assertIs(profile.workday_time_limit_enable, False)
+        self.assertEqual(profile.workday_daily_time, 90)
+        self.assertIs(profile.weekend_time_limit_enable, True)
+        self.assertEqual(profile.weekend_daily_time, 120)
+        self.assertIs(profile.workday_bed_time_enable, False)
+        self.assertEqual(profile.workday_bed_time_begin, 0)
+        self.assertEqual(profile.workday_bed_time_end, 720)
+        self.assertIs(profile.weekend_bed_time_enable, False)
+        self.assertEqual(profile.weekend_bed_time_begin, 0)
+        self.assertEqual(profile.weekend_bed_time_end, 720)
+
+    def test_get_parental_controls_optional_fields(self) -> None:
+        client, _, _ = self._parental_router(rows=[{'owner_id': 3, 'name': 'Bare'}])
+        profile = client.get_parental_controls()[0]
+        self.assertEqual(profile.owner_id, '3')
+        self.assertIsNone(profile.internet_blocked)
+        self.assertEqual(profile.devices, [])
+        self.assertIsNone(profile.workday_daily_time)
+        self.assertIsNone(profile.weekend_bed_time_enable)
+
+    def test_get_parental_controls_empty(self) -> None:
+        client, _, _ = self._parental_router(rows={})
+        self.assertEqual(client.get_parental_controls(), [])
+
+    def test_get_parental_controls_skips_empty_mac(self) -> None:
+        row = dict(self.PC_PROFILE_ROW, client_list=[{'mac': '', 'name': 'x'}, {'name': 'no mac'}])
+        client, _, _ = self._parental_router(rows=[row])
+        self.assertEqual(client.get_parental_controls()[0].devices, [])
+
+    def test_get_parental_controls_without_owner_id(self) -> None:
+        client, _, _ = self._parental_router(rows=[{'name': 'Broken'}])
+        with self.assertRaises(ClientError):
+            client.get_parental_controls()
+
+    def test_get_parental_controls_error(self) -> None:
+        client, _, _ = self._parental_router(list_error='no such callback')
+        with self.assertRaises(ClientError) as ctx:
+            client.get_parental_controls()
+        self.assertIn('no such callback', str(ctx.exception))
+
+    def test_set_parental_control_internet_blocked(self) -> None:
+        client, calls, table = self._parental_router()
+        client.set_parental_control_internet_blocked('0', False)
+        self.assertEqual(calls, [
+            (self.PC_LIST_PATH, 'operation=load'),
+            (self.PC_BLOCK_PATH, 'operation=write&owner_id=0&internet_blocked=false'),
+            (self.PC_LIST_PATH, 'operation=load'),
+        ])
+        self.assertIs(table[0]['internet_blocked'], False)
+
+        calls.clear()
+        client.set_parental_control_internet_blocked(0, True)
+        self.assertEqual(calls[1], (self.PC_BLOCK_PATH, 'operation=write&owner_id=0&internet_blocked=true'))
+        self.assertIs(table[0]['internet_blocked'], True)
+
+    def test_set_parental_control_internet_blocked_unknown_profile(self) -> None:
+        client, calls, _ = self._parental_router()
+        with self.assertRaises(ClientException) as ctx:
+            client.set_parental_control_internet_blocked('7', True)
+        self.assertIn('Unknown', str(ctx.exception))
+        self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
+
+    def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
+        client, _, _ = self._parental_router(drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_parental_control_internet_blocked('0', False)
+        self.assertIn('did not store', str(ctx.exception))
+
+    def test_set_parental_control_internet_blocked_unreadable_readback(self) -> None:
+        row = dict(self.PC_PROFILE_ROW, internet_blocked='')
+        client, _, _ = self._parental_router(rows=[row], drop_writes=True)
+        with self.assertRaises(ClientError):
+            client.set_parental_control_internet_blocked('0', True)
 
     # Port status from Archer BE230 v1.2 (TplinkRouterV1_11); see issue #274.
     # lan1 is unconnected but the firmware still fills speed=10 / duplex=HALF.

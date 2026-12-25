@@ -234,6 +234,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
 | get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
 | set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match |   |
+| get_parental_controls |   | Basic → Parental Controls profiles with their devices, Internet pause flag and time limits (`smart_network` patrol forms; C6U / SG / AX72 / V1_11). Missing optional fields stay `None`. Verified on Archer C6 v2.0 | [[ParentalControlProfile]](#parental_control_profile) |
+| set_parental_control_internet_blocked | owner_id: str, blocked: bool | Pause (`True`) or resume Internet access of a Parental Controls profile, like the web UI button (C6U / SG / AX72 / V1_11). Re-reads afterwards. `ClientException` for an unknown `owner_id` or when the value was not stored; `ClientError` if the readback flag is unreadable. Verified on Archer C6 v2.0 |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
 | set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
@@ -524,6 +526,32 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | hostname | name shown for the isolated device | str |
 | online | whether the device is currently online | bool, None |
 | device_type | firmware device type string (e.g. `camera`) | str, None |
+
+### <a id="parental_control_profile">ParentalControlProfile</a>
+| Field | Description | Type |
+| --- |---|---|
+| owner_id | profile id used by `set_parental_control_internet_blocked` | str |
+| name | profile name | str |
+| internet_blocked | Internet access of the profile is paused | bool, None |
+| devices | devices assigned to the profile | [[ParentalControlDevice]](#parental_control_device) |
+| workday_time_limit_enable | daily time limit on workdays is on | bool, None |
+| workday_daily_time | workday daily time limit, minutes | int, None |
+| weekend_time_limit_enable | daily time limit on weekends is on | bool, None |
+| weekend_daily_time | weekend daily time limit, minutes | int, None |
+| workday_bed_time_enable | workday bedtime is on | bool, None |
+| workday_bed_time_begin | workday bedtime start, minutes as stored by the firmware | int, None |
+| workday_bed_time_end | workday bedtime end, minutes as stored by the firmware | int, None |
+| weekend_bed_time_enable | weekend bedtime is on | bool, None |
+| weekend_bed_time_begin | weekend bedtime start, minutes as stored by the firmware | int, None |
+| weekend_bed_time_end | weekend bedtime end, minutes as stored by the firmware | int, None |
+
+### <a id="parental_control_device">ParentalControlDevice</a>
+| Field | Description | Type |
+| --- |---|---|
+| macaddr | device mac address | str |
+| macaddress | device mac address | macaddress |
+| hostname | name stored with the profile | str |
+| client_type | firmware client type (e.g. `phone`, `pc`, `other`) | str, None |
 
 ### <a id="IPv4PortForward">IPv4PortForward</a>
 | Field | Description | Type |
