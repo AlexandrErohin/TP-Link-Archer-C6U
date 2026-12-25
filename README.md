@@ -232,8 +232,10 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_blocked_devices |   | Devices on the Access Control blacklist (Archer C80 / C24, C6U / SG family); the list is kept even while Access Control is off or in whitelist mode | [[BlockedDevice]](#blocked_device) |
 | block_device | mac: str, name: str = '' | Add a device to the Access Control blacklist only; does not enable Access Control or change mode — use `set_access_control` for that (Archer C80 / C24, C6U / SG family). Already listed MACs are left as they are. On C6U / SG the list is reloaded afterwards and `ClientException` is raised if the router did not store the entry or the list is full |   |
 | unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
-| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
-| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match |   |
+| get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. `SessionExpired` if the session ran out. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
+| set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match; `SessionExpired` if the session ran out on the write or the readback |   |
+| get_parental_controls |   | Basic → Parental Controls profiles with their devices, Internet pause flag and time limits (`smart_network` patrol forms; C6U / SG / AX72 / V1_11). Missing optional fields stay `None`. Bedtime fields are the C6 workday/weekend minutes; Archer AX `mon_time`…`sun_time` hour masks are not mapped. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` | [[ParentalControlProfile]](#parental_control_profile) |
+| set_parental_control_internet_blocked | owner_id: str, blocked: bool | Pause (`True`) or resume Internet access of a Parental Controls profile, like the web UI button (C6U / SG / AX72 / V1_11). Re-reads afterwards. `ClientException` for an unknown `owner_id` or when the value was not stored; `ClientError` if the readback flag is unreadable; `SessionExpired` if the session ran out on the read or the write. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
 | set_ipv4_dhcps | enable: bool | Turn the LAN IPv4 DHCP server on or off |   |
 | set_wifi | wifi: [Connection](#connection), enable: bool | Turn on/off host, guest, or IoT wifi bands |   |
@@ -283,7 +285,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
 | set_vpn_client | enable: bool | Turn VPN client on or off |   |
 | set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
-| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address |   |
+| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. On C6U / SG family the write uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope |   |
 | send_sms | phone_number: str, message: str | Send sms for LTE routers |   |
 | send_ussd | command: str | Send USSD command for LTE routers | str |
 | get_sms | | Get sms messages from the first page for LTE routers | [[SMS]](#sms) |
@@ -384,7 +386,7 @@ be another satellite in a multi-hop mesh. The main router reports no uplink; the
 `signal_level` is a firmware-dependent bar level (not dBm): observed as 1–3 on BE and up to 5 on AX.
 On C6U / SG / AX72 / V1_11 / C5400X / C1200 the first failed EasyMesh or OneMesh probe returns `[]`
 and latches that form off until a new client. After a successful probe, later scan errors propagate.
-`request()` raises `SessionExpired` on `errorcode=timeout`; that error does not latch mesh support.
+`request()` raises `SessionExpired` on `errorcode=timeout`, including with `ignore_errors=True`; that error does not latch mesh support.
 
 **EasyMesh (C80).** The firmware answers only its agent list, so the router itself is prepended as
 the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents use role
@@ -524,6 +526,32 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | hostname | name shown for the isolated device | str |
 | online | whether the device is currently online | bool, None |
 | device_type | firmware device type string (e.g. `camera`) | str, None |
+
+### <a id="parental_control_profile">ParentalControlProfile</a>
+| Field | Description | Type |
+| --- |---|---|
+| owner_id | profile id used by `set_parental_control_internet_blocked` | str |
+| name | profile name | str |
+| internet_blocked | Internet access of the profile is paused | bool, None |
+| devices | devices assigned to the profile | [[ParentalControlDevice]](#parental_control_device) |
+| workday_time_limit_enable | daily time limit on workdays is on | bool, None |
+| workday_daily_time | workday daily time limit, minutes | int, None |
+| weekend_time_limit_enable | daily time limit on weekends is on | bool, None |
+| weekend_daily_time | weekend daily time limit, minutes | int, None |
+| workday_bed_time_enable | C6-style workday bedtime is on; `None` when the firmware omits the field (Archer AX hour masks are not mapped) | bool, None |
+| workday_bed_time_begin | C6-style workday bedtime start, minutes as stored by the firmware | int, None |
+| workday_bed_time_end | C6-style workday bedtime end, minutes as stored by the firmware | int, None |
+| weekend_bed_time_enable | C6-style weekend bedtime is on; `None` when the firmware omits the field | bool, None |
+| weekend_bed_time_begin | C6-style weekend bedtime start, minutes as stored by the firmware | int, None |
+| weekend_bed_time_end | C6-style weekend bedtime end, minutes as stored by the firmware | int, None |
+
+### <a id="parental_control_device">ParentalControlDevice</a>
+| Field | Description | Type |
+| --- |---|---|
+| macaddr | device mac address | str |
+| macaddress | device mac address | macaddress |
+| hostname | name stored with the profile | str |
+| client_type | firmware client type (e.g. `phone`, `pc`, `other`) | str, None |
 
 ### <a id="IPv4PortForward">IPv4PortForward</a>
 | Field | Description | Type |

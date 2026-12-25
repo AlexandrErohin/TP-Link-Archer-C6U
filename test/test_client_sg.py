@@ -2,6 +2,7 @@ import json
 from hashlib import sha256
 from unittest import main, TestCase
 from unittest.mock import patch, Mock
+from urllib.parse import parse_qsl
 
 from tplinkrouterc6u import (
     TplinkRouterSG,
@@ -692,6 +693,56 @@ class TestTplinkRouterSGVpnClientStatus(TestCase):
         self.assertEqual(server.id, 'key-wg')
         self.assertTrue(server.active)
         self.assertEqual(server.status, 'connected')
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_set_vpn_client_device_sends_flat_fields(self, mock_post: Mock) -> None:
+        # BE550 vpn_user_list rejects the old/new envelope; the encrypted body
+        # must carry the same flat fields as the web UI, including blanks.
+        client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
+        client._logged = True
+        client._stok = 'test_stok'
+        client._sysauth = 'test_sysauth'
+        row = {
+            'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': '',
+            'access': 'on', 'server_des': '', 'server_key': '',
+        }
+        responses = [
+            json.dumps({'success': True, 'data': [row]}),
+            json.dumps({'success': True, 'data': {}}),
+        ]
+        captured = []
+
+        def fake_encrypt(payload):
+            captured.append(payload)
+            return 'encrypted_data_b64'
+
+        def fake_decrypt(_payload):
+            return responses.pop(0)
+
+        response = Mock()
+        response.json.return_value = {'data': 'encrypted_blob'}
+        mock_post.return_value = response
+
+        with patch.object(client, '_aes_encrypt', side_effect=fake_encrypt), \
+             patch.object(client, '_build_request_signature', return_value='mock_sign'), \
+             patch.object(client, '_aes_decrypt', side_effect=fake_decrypt):
+            client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(captured[0], 'operation=load')
+        parsed = dict(parse_qsl(captured[1], keep_blank_values=True))
+        self.assertEqual(parsed.get('operation'), 'update')
+        self.assertEqual(parsed.get('key'), 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(parsed.get('name'), 'DeviceA')
+        self.assertEqual(parsed.get('mac'), 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(parsed.get('access'), 'off')
+        self.assertEqual(parsed.get('client_type'), '')
+        self.assertEqual(parsed.get('server_des'), '')
+        self.assertEqual(parsed.get('server_key'), '')
+        self.assertNotIn('new', parsed)
+        self.assertNotIn('old', parsed)
+        update_url = mock_post.call_args_list[1][0][0]
+        self.assertTrue(update_url.endswith('/admin/vpn?form=vpn_user_list'))
 
 
 class TestTplinkRouterSGSession(TestCase):

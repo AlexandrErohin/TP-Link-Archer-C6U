@@ -5,7 +5,7 @@ from json import loads
 from urllib.parse import urlencode
 from requests import post, Response
 from logging import Logger
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 from json import dumps
 from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
@@ -32,6 +32,8 @@ from tplinkrouterc6u.common.dataclass import (
     BlockedDevice,
     DeviceIsolationStatus,
     IsolatedDevice,
+    ParentalControlProfile,
+    ParentalControlDevice,
     RouterPortStatus,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
@@ -67,11 +69,12 @@ class TplinkRequest:
             if 'data' not in data:
                 # Plain LuCI error answers (e.g. C5400X) are JSON with success/errorcode
                 # and no data block. Report that errorcode instead of "didn't respond with JSON"
-                # (issue #159). With ignore_errors, return the answer as-is.
-                if ignore_errors:
-                    return data
+                # (issue #159). With ignore_errors, return any other answer as-is: expiry still
+                # raises, because callers re-login only on SessionExpired.
                 if self._is_session_expired(data):
                     self._raise_session_expired(path, data)
+                if ignore_errors:
+                    return data
                 if isinstance(data, dict) and (
                         data.get('errorcode') not in (None, 0, '0')
                         or data.get('success') is False):
@@ -85,11 +88,18 @@ class TplinkRequest:
                 if self._is_valid_response(data):
                     self._remember_envelope(data)
                     return data.get(self._data_block)
-                elif ignore_errors:
-                    return data
+                # The raw envelope counts too: an encrypted expiry with "data": "" decrypts to {}.
                 elif (self._is_session_expired(data)
                       or self._is_session_expired(parsed)):
                     self._raise_session_expired(path, data if data else parsed)
+                elif ignore_errors:
+                    # Empty "data" decrypts to {}: for an error envelope return it raw so the
+                    # caller still sees its success / errorcode; anything else stays {}.
+                    if not data and isinstance(parsed, dict) and (
+                            parsed.get('success') is False
+                            or parsed.get('errorcode') not in (None, 0, '0')):
+                        return parsed
+                    return data
         except SessionExpired:
             raise
         except Exception as e:
@@ -102,8 +112,7 @@ class TplinkRequest:
                 except Exception:
                     pass
             # Decrypt can fail on a plaintext expiry envelope that still has no usable data block.
-            if not ignore_errors and (
-                    self._is_session_expired(parsed)
+            if (self._is_session_expired(parsed)
                     or self._is_session_expired(decrypted)):
                 self._raise_session_expired(path, parsed if parsed is not None else data)
         error = ('TplinkRouter - {} - Response with error; Request {} - Response {}'
@@ -367,6 +376,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         # so a write sent to ``...&operation=read`` would silently become a read.
         self._url_device_isolation_enable = 'admin/iot_security?form=enable'
         self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
+        self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
+        self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
         self._headers_request = {'Referer': referer, 'Origin': self.host}
         self._headers_login = {'Referer': referer, 'Content-Type': 'application/x-www-form-urlencoded'}
@@ -1389,15 +1400,18 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         The URL must not embed ``operation``: TplinkRouterJson keeps a URL value over the
         body one, so a write sent to a ``...&operation=read`` URL would silently be a read.
-        With ``ignore_errors`` an error answer is returned as-is, so ``errorcode`` is
-        checked here (e.g. ``isolated_list`` rejects ``operation=read``).
+        With ``ignore_errors`` an error answer other than session expiry (which ``request()``
+        raises as ``SessionExpired``) is returned as-is, so it is checked here: an ``errorcode``
+        (e.g. ``isolated_list`` rejects ``operation=read``) or ``success: false`` without one.
+        A bare answer without ``success`` (``{"enable": true}`` on AX55) is data.
         """
         data = self.request(
             path, urlencode({'operation': operation, **(params or {})}), ignore_errors=True)
-        if isinstance(data, dict) and data.get('errorcode') not in (None, 0, '0'):
+        if isinstance(data, dict) and (
+                data.get('errorcode') not in (None, 0, '0') or data.get('success') is False):
             raise ClientError(
                 'TplinkRouter - {} - {} ({}) failed: {}'.format(
-                    self.__class__.__name__, path, operation, data.get('errorcode')))
+                    self.__class__.__name__, path, operation, data.get('errorcode', data)))
         return data
 
     def get_device_isolation(self) -> DeviceIsolationStatus:
@@ -1406,6 +1420,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         Verified on Archer AX55 v2.0 (``TplinkRouter``). The enable form answers
         ``{"enable": true}`` without a ``success`` envelope; the list form needs
         ``operation=load`` (``read`` returns ``no such callback``).
+        ``SessionExpired`` when the session ran out.
         """
         enable = self._request_form(self._url_device_isolation_enable, 'read')
         rows = self._as_list(
@@ -1435,8 +1450,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         The form takes ``true`` / ``false``: ``enable=on`` is answered with success but
         stored as false (Archer AX55 v2.0). The value is re-read afterwards;
-        ``ClientError`` when the readback flag is missing or unreadable, and
-        ``ClientException`` when a valid flag was stored but does not match the request.
+        ``ClientError`` when the readback flag is missing or unreadable,
+        ``ClientException`` when a valid flag was stored but does not match the request,
+        and ``SessionExpired`` when the session ran out on the write or the readback.
         """
         self._request_form(
             self._url_device_isolation_enable, 'write',
@@ -1445,6 +1461,110 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
+
+    def _load_parental_profile_rows(self) -> list:
+        # These forms answer with the success envelope, so a plain request() is enough.
+        rows = self._as_list(
+            self.request(self._url_parental_owner_list, 'operation=load'),
+            'list', 'Parental Controls profile list')
+        for item in rows:
+            if not isinstance(item, dict) or item.get('owner_id') in (None, ''):
+                raise ClientError('Parental Controls profile without owner_id: {!r}'.format(item))
+        return rows
+
+    @staticmethod
+    def _find_parental_profile(rows: list, owner_id: str) -> dict | None:
+        for item in rows:
+            if str(item['owner_id']) == owner_id:
+                return item
+        return None
+
+    def get_parental_controls(self) -> list[ParentalControlProfile]:
+        """Basic → Parental Controls profiles with their devices and time limits.
+
+        Verified on Archer C6 v2.0 fw 1.3.7, which sends ``owner_id`` and the minute
+        values as strings and the flags as JSON bools. Bedtime fields follow that
+        C6 workday/weekend shape; Archer AX ``mon_time``…``sun_time`` hour masks
+        are not mapped and stay ``None``.
+        """
+        profiles = []
+        for item in self._load_parental_profile_rows():
+            devices = []
+            for client in self._mesh_item_list(item.get('client_list')):
+                if not isinstance(client, dict) or not client.get('mac'):
+                    continue
+                mac = get_mac(client['mac'])
+                if str(mac) == '00-00-00-00-00-00':
+                    continue
+                devices.append(ParentalControlDevice(
+                    mac, client.get('name') or '', client.get('client_type') or None))
+
+            def flag(field: str) -> bool | None:
+                return self._status_flag(item, field, required=False)
+
+            def minutes(field: str) -> int | None:
+                return self._mesh_optional_int(item.get(field))
+
+            profiles.append(ParentalControlProfile(
+                owner_id=str(item['owner_id']),
+                name=item.get('name') or '',
+                internet_blocked=flag('internet_blocked'),
+                devices=devices,
+                workday_time_limit_enable=flag('enable_workday_time_limit'),
+                workday_daily_time=minutes('workday_daily_time'),
+                weekend_time_limit_enable=flag('enable_weekend_time_limit'),
+                weekend_daily_time=minutes('weekend_daily_time'),
+                workday_bed_time_enable=flag('enable_workday_bed_time'),
+                workday_bed_time_begin=minutes('workday_bed_time_begin'),
+                workday_bed_time_end=minutes('workday_bed_time_end'),
+                weekend_bed_time_enable=flag('enable_weekend_bed_time'),
+                weekend_bed_time_begin=minutes('weekend_bed_time_begin'),
+                weekend_bed_time_end=minutes('weekend_bed_time_end'),
+            ))
+        return profiles
+
+    def set_parental_control_internet_blocked(self, owner_id: str, blocked: bool) -> None:
+        """Pause (``blocked=True``) or resume Internet access of a Parental Controls profile.
+
+        Same request as the web UI's Internet Access button. The profile list is read
+        before and after: ``ClientException`` for an unknown ``owner_id`` or when the
+        router did not store the value, ``ClientError`` when the readback flag is unreadable,
+        ``SessionExpired`` when the session ran out, including when the write itself
+        reports an expired session.
+
+        Transport errors (e.g. a read timeout on the write) propagate unmasked, as in the other
+        setters, and leave the outcome unconfirmed: the router may already have applied it. The
+        write sets an absolute value, so retrying the same call (after re-login if needed) is safe.
+        """
+        owner_id = str(owner_id)
+        if self._find_parental_profile(self._load_parental_profile_rows(), owner_id) is None:
+            raise ClientException('Unknown Parental Controls profile {!r}'.format(owner_id))
+
+        # Archer C6 v2.0 answers the write with {"success": true} and no data block, which
+        # plain request() rejects. The readback below decides, and as a plain request it
+        # raises SessionExpired if the session ran out around the write. A ClientError from
+        # the write is kept for the same reason: TplinkRouterSG.request() raises one even
+        # with ignore_errors when the answer has no encrypted data block.
+        # SessionExpired is a ClientError subclass; swallowing it would let a later
+        # readback that already shows the new flag report success on an expired session.
+        try:
+            answer = self.request(self._url_parental_owner_block, urlencode({
+                'operation': 'write',
+                'owner_id': owner_id,
+                'internet_blocked': 'true' if blocked else 'false',
+            }), ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+
+        stored = self._find_parental_profile(self._load_parental_profile_rows(), owner_id)
+        if stored is None:
+            raise ClientException('Parental Controls profile {!r} disappeared after the write'.format(owner_id))
+        if self._status_flag(stored, 'internet_blocked') != blocked:
+            raise ClientException(
+                'Router did not store internet_blocked={} for profile {!r}; write answer {!r}'.format(
+                    blocked, owner_id, answer))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).
@@ -1815,14 +1935,18 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             None)
         if target is None:
             raise ClientException('Device not found in VPN whitelist: {}'.format(mac))
-        old = dict(target)
-        new = dict(target)
-        new['access'] = 'on' if enable else 'off'
+        # The vpn_user_list update expects flat fields (as sent by the web UI),
+        # not the old/new JSON envelope used by other LuCI forms.
+        # urlencode turns a firmware null into the literal "None".
         payload = urlencode({
             'operation': 'update',
             'key': target['mac'],
-            'new': dumps(new),
-            'old': dumps(old),
+            'name': '' if target.get('name') is None else target.get('name'),
+            'mac': target['mac'],
+            'access': 'on' if enable else 'off',
+            'client_type': '' if target.get('client_type') is None else target.get('client_type'),
+            'server_des': '' if target.get('server_des') is None else target.get('server_des'),
+            'server_key': '' if target.get('server_key') is None else target.get('server_key'),
         })
         self.request(self._url_vpn_client_user_list, payload)
 
@@ -1891,11 +2015,15 @@ class TplinkRouterJson(TplinkBaseRouter):
         # for firmware/dhcp/vpn. Other keys stay in the body if already on the path.
         if isinstance(data, str) and '=' in data:
             try:
-                parsed = dict(parse_qsl(data))
+                # content is like "operation=read&form=..."
+                # vpn_user_list updates send explicit empty metadata. Other JSON
+                # writes, including set_vpn() read-back, historically omitted blanks.
+                parsed = dict(parse_qsl(
+                    data, keep_blank_values='form=vpn_user_list' in path))
 
                 for key, value in parsed.items():
                     if f'{key}=' not in path:
-                        path += f"&{key}={value}"
+                        path += f"&{key}={quote(value, safe='')}"
 
                 data = dumps(parsed)
             except Exception:

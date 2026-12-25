@@ -420,10 +420,11 @@ class TplinkRouterSG(TplinkBaseRouter):
         if isinstance(resp, dict) and self._is_valid_response(resp):
             self._remember_envelope(resp)
             return resp.get(self._data_block, resp)
-        if ignore_errors:
-            return resp
+        # Expiry raises even with ignore_errors: callers re-login only on SessionExpired.
         if self._is_session_expired(resp):
             self._raise_session_expired(path, resp)
+        if ignore_errors:
+            return resp
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
                    .format(path, response.text[:200] if response.text else ''))
         if self._logger:
@@ -478,17 +479,28 @@ class TplinkRouterSG(TplinkBaseRouter):
         decrypted_text = None
         try:
             resp = response.json()
+            raw = resp.get('data') if isinstance(resp, dict) else None
+            if isinstance(resp, dict) and not (isinstance(raw, str) and raw):
+                # Nothing to decrypt. A plaintext answer is not authenticated in this mode, so it
+                # never counts as data: expiry raises (callers re-login only on SessionExpired,
+                # even with ignore_errors) and with ignore_errors an error envelope is returned.
+                if self._is_session_expired(resp):
+                    self._raise_session_expired(path, resp)
+                if ignore_errors and (resp.get('success') is False
+                                      or resp.get('errorcode') not in (None, 0, '0')):
+                    return resp
+                raise ValueError('no encrypted data block')
             decrypted_text = self._aes_decrypt(resp['data'])
             decrypted = json.loads(decrypted_text)
 
             if self._is_valid_response(decrypted):
                 self._remember_envelope(decrypted)
                 return decrypted.get(self._data_block, decrypted)
-            elif ignore_errors:
-                return decrypted
             elif (self._is_session_expired(decrypted)
                   or self._is_session_expired(resp)):
                 self._raise_session_expired(path, decrypted if decrypted else resp)
+            elif ignore_errors:
+                return decrypted
         except SessionExpired:
             raise
         except Exception as e:
@@ -501,8 +513,7 @@ class TplinkRouterSG(TplinkBaseRouter):
                     error += ' Decrypted response - {}'.format(self._aes_decrypt(resp['data']))
                 except Exception:
                     pass
-            if not ignore_errors and (
-                    self._is_session_expired(resp)
+            if (self._is_session_expired(resp)
                     or self._is_session_expired(decrypted)):
                 self._raise_session_expired(path, resp if resp is not None else decrypted)
             if self._logger:
