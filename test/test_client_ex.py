@@ -1,4 +1,5 @@
 from unittest import main, TestCase
+from json import dumps, loads
 from datetime import datetime
 from macaddress import EUI48
 from ipaddress import IPv4Address
@@ -1931,6 +1932,31 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(messages[1].content, 'text second')
         self.assertEqual(messages[1].received_at, datetime.fromisoformat('2024-11-15 22:28:09'))
         self.assertEqual(messages[1].unread, True)
+
+    def test_get_sms_total_only_after_page_selected(self) -> None:
+        # Archer NX500 v1.0 reports totalNumber 0 until a page has been selected
+        entries = [{'index': str(i), 'from': f'sender{i}', 'content': f'text {i}',
+                    'receivedTime': '2024-11-15 22:23:59', 'unread': '0', 'stack': f'{i},0,0,0,0,0'}
+                   for i in range(1, 11)]
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            page = 0
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                request = loads(data_str)
+                if request['oid'] == 'DEV2_LTE_SMS_RECVMSGBOX':
+                    if request['operation'] == 'so':
+                        self.page = int(request['data']['pageNumber'])
+                        return 200, ''
+                    total = str(len(entries)) if self.page else '0'
+                    return 200, dumps({'data': {'totalNumber': total, 'pageNumber': str(self.page)}})
+                if request['oid'] == 'DEV2_LTE_SMS_RECVMSGENTRY':
+                    return 200, dumps({'data': entries[(self.page - 1) * 8:self.page * 8]})
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+
+        self.assertEqual([message.id for message in client.get_sms()], list(range(1, 11)))
 
     def test_get_sms_empty(self) -> None:
         DEV2_LTE_SMS_RECVMSGBOX = ('{"data":{"totalNumber":"0","unreadNumber":"0","pageNumber":"0",'
