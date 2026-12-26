@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **SG:** `request()` sends LuCI mutations (`insert`, `remove`, `reboot`, `renew`, `release`, and other non-read operations) with the BE-series write body. Those calls previously used the read encoding, so `add_ipv4_reservation()` on Archer BE550 v2.0 could answer a non-JSON body and leave the reservation unstored. Unknown and error answers include the HTTP status. Archer BE550 v2.0 still needs a live add/delete reservation check. ([HA #469](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/469)).
 - **C6U / SG / AX72 / V1_11 / C5400X / C1200:** `set_ipv4_dhcps()` re-reads the DHCP form after the write and raises if the flag was not stored. A write answer of `{"success": true}` without a `data` block is accepted; the readback decides. A form without the address pool raises `ClientError` and is not written. On C5400X / C1200 the write uses the existing form Content-Type and body-only `operation` ([#159](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/159)).
 
 ## [5.48.0] - 2026-12-25

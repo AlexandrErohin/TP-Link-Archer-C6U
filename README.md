@@ -201,6 +201,8 @@ SG/CE_RED certification (e.g. Archer BE600 US). Discovery therefore leaves a
 answers the encrypted login with `no such callback` and reports `SG CLS L1 STAGE2`
 or `EU CE RED` (Archer AX72 v1.0 firmware 1.4.5) is retried once with a plain form
 body; later polls on that client stay on that transport. HTTP stays encrypted.
+Encrypted `TplinkRouterSG` sends reads (`read` / `load` / `list` / `loadDevice`) as a
+`sign=&data=` string and mutations as a form dict, matching the BE-series write path.
 Classic LuCI historically
 retries login once after a malformed or 403 response; `get_client_safe`
 disables that second try so a wrong password never burns two attempts — on a
@@ -220,7 +222,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style; per-node `client_list` on Deco / Halo). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail or Deco per-node `client_list` skips that AP, while `SessionExpired` is raised. Deco / Halo client rows have no RSSI, so `MeshClient.signal` stays `None`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
-| add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
+| add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving). On `TplinkRouterSG`, `insert` / `remove` and other mutations use the same write body as `operation=write` |   |
 | update_ipv4_reservation | old_macaddr: str, macaddr: str = None, ipaddr: str = None, comment: str = None, enable: bool = None, verify: bool = True | Edits a reservation in place with the router's own `update` operation (Archer / LuCI clients); unset fields keep their value. With `verify` it checks the change was stored | [IPv4Reservation](#IPv4Reservation) |
 | delete_ipv4_reservation | macaddr: str, verify: bool = True | Deletes an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it checks the row is gone and that the other readable MACs did not change; duplicate MACs refuse the remove |   |
 | get_ipv4_port_forwards |   | Gets IPv4 port forwarding (virtual server) rules (Archer / LuCI clients) | [[IPv4PortForward]](#IPv4PortForward) |

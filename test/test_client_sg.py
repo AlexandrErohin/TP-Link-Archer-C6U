@@ -567,12 +567,13 @@ class TestTplinkRouterSGUnit(TestCase):
         prefix = '{}/cgi-bin/luci/;stok={}/'.format(client.host, client._stok)
         captured['path'] = url[len(prefix):] if url.startswith(prefix) else url
         captured['headers'] = mock_post.call_args[1]['headers']
+        captured['body'] = mock_post.call_args[1]['data']
         return captured
 
     @patch('tplinkrouterc6u.client.sg.post')
     def test_reboot_mesh_node_request(self, mock_post: Mock) -> None:
         """Same request as the web UI: form in the path, operation and MAC in the
-        encrypted body, sent as a form string (not the write-style dict body)."""
+        encrypted body, sent as the BE-series write dict rather than a read string."""
         client = self._logged_in_client()
         response = Mock()
         response.json.return_value = {'data': 'encrypted_blob'}
@@ -591,7 +592,10 @@ class TestTplinkRouterSGUnit(TestCase):
         url = mock_post.call_args[0][0]
         self.assertTrue(url.endswith('/admin/easymesh_network?form=available_mesh_device_manage'))
         self.assertEqual(captured['data'], 'operation=reboot&mac=5C-E9-31-27-C4-46')
-        self.assertEqual(mock_post.call_args[1]['data'], 'sign=mock_sign&data=encrypted_data_b64')
+        body = mock_post.call_args[1]['data']
+        self.assertIsInstance(body, dict)
+        self.assertEqual(body['sign'], 'mock_sign')
+        self.assertEqual(body['data'], 'encrypted_data_b64')
 
     @patch('tplinkrouterc6u.client.sg.post')
     def test_request_read_keeps_params_absent_from_path(self, mock_post: Mock) -> None:
@@ -664,6 +668,75 @@ class TestTplinkRouterSGUnit(TestCase):
 
         self.assertEqual(sent['data'], 'operation=insert&new=%7B%7D')
         self.assertEqual(sent['path'], 'admin/dhcps?form=reservation')
+        self.assertIsInstance(sent['body'], dict)
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_read_operations_use_string_body(self, mock_post: Mock) -> None:
+        client = self._logged_in_client()
+        cases = (
+            ('admin/status?form=all', 'operation=read'),
+            ('admin/dhcps?form=reservation', 'operation=load'),
+            ('admin/vpnconn?form=config', 'operation=list&vpntype=openvpn'),
+            ('admin/smart_network?form=game_accelerator', 'operation=loadDevice'),
+        )
+        for path, data in cases:
+            sent = self._make_request(mock_post, client, path, data)
+            self.assertIsInstance(sent['body'], str, data)
+            self.assertTrue(sent['body'].startswith('sign='), data)
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_mutations_use_write_dict_body(self, mock_post: Mock) -> None:
+        client = self._logged_in_client()
+        cases = (
+            ('admin/dhcps?form=reservation', 'operation=insert&new=%7B%7D'),
+            ('admin/dhcps?form=reservation', 'operation=remove&key=AA-BB-CC-DD-EE-FF&index=0'),
+            ('admin/access_control?form=black_list', 'operation=insert&new=%7B%7D&index=0'),
+            ('admin/nat?form=vs', 'operation=remove&key=rule&index=0'),
+            ('admin/network?form=wan_ipv4_dynamic&operation=renew', 'operation=renew'),
+            ('admin/network?form=wan_ipv4_dynamic&operation=release', 'operation=release'),
+            ('admin/vpn?form=enable', 'operation=write&enable=on'),
+            ('admin/openvpn?form=config', 'operation=update&key=k&new=%7B%7D&old=%7B%7D'),
+        )
+        for path, data in cases:
+            sent = self._make_request(mock_post, client, path, data)
+            self.assertIsInstance(sent['body'], dict, data)
+            self.assertIn('sign', sent['body'])
+            self.assertIn('data', sent['body'])
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_write_when_operation_remains_only_on_path(self, mock_post: Mock) -> None:
+        """A duplicated renew is dropped from the body; the query still names the mutation."""
+        client = self._logged_in_client()
+        sent = self._make_request(
+            mock_post, client,
+            'admin/network?form=wan_ipv4_dynamic&operation=renew',
+            'operation=renew',
+        )
+        self.assertEqual(sent['data'], '')
+        self.assertEqual(sent['path'], 'admin/network?form=wan_ipv4_dynamic&operation=renew')
+        self.assertIsInstance(sent['body'], dict)
+
+    @patch('tplinkrouterc6u.client.sg.post')
+    def test_request_unknown_response_includes_http_status(self, mock_post: Mock) -> None:
+        client = self._logged_in_client()
+        client._aes_key = '1234567890123456'
+        client._aes_iv = '6543210987654321'
+        client._hash = 'fakehash'
+        client._seq = 100
+        response = Mock()
+        response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+        response.text = 'SPnotlRq3IFqGk82'
+        response.status_code = 500
+        mock_post.return_value = response
+
+        with self.assertRaises(ClientError) as ctx:
+            client.request('admin/dhcps?form=reservation', 'operation=insert&new=%7B%7D')
+
+        message = str(ctx.exception)
+        self.assertIn('Unknown response', message)
+        self.assertIn('HTTP 500', message)
+        self.assertIn('SPnotlRq3IFqGk82', message)
+        self.assertIsInstance(mock_post.call_args[1]['data'], dict)
 
 
 class TestTplinkRouterSGVpnClientStatus(TestCase):

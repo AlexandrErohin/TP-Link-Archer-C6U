@@ -39,6 +39,10 @@ SG_CERTIFICATIONS = ['SG CLS L1 STAGE2', 'EU CE RED']
 
 SIGNATURE_OFFSET = 53
 AES_KEY_LEN = 16
+# BE-series write handlers expect a form dict. Read encoding leaves '/' in the
+# Base64 ciphertext. insert/remove/reboot used to take that path because only
+# write/save/update counted as writes.
+_READ_OPERATIONS = frozenset(('read', 'load', 'list', 'loadDevice'))
 
 
 class TplinkRouterSG(TplinkBaseRouter):
@@ -395,6 +399,25 @@ class TplinkRouterSG(TplinkBaseRouter):
         new_path = base if not kept else '{}?{}'.format(base, urlencode(kept))
         return new_path, urlencode(body_params)
 
+    @staticmethod
+    def _operation_from_request(path: str, data: str) -> str | None:
+        """Body operation wins. After merge a duplicated value may remain only on the path."""
+        for source in (data, path.partition('?')[2]):
+            if not source:
+                continue
+            operation = dict(parse_qsl(source, keep_blank_values=True)).get('operation')
+            if operation:
+                return operation
+        return None
+
+    @staticmethod
+    def _response_excerpt(response) -> str:
+        text = response.text[:200] if getattr(response, 'text', None) else ''
+        status = getattr(response, 'status_code', None)
+        if isinstance(status, int):
+            return 'HTTP {} {}'.format(status, text).strip()
+        return text
+
     def _request_plain(self, path: str, data: str,
                        ignore_response: bool = False,
                        ignore_errors: bool = False) -> dict | None:
@@ -413,7 +436,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             resp = response.json()
         except Exception as error:
             message = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
-                       .format(error, path, response.text[:200] if response.text else ''))
+                       .format(error, path, self._response_excerpt(response)))
             if self._logger:
                 self._logger.debug(message)
             raise ClientError(message)
@@ -426,7 +449,7 @@ class TplinkRouterSG(TplinkBaseRouter):
         if ignore_errors:
             return resp
         message = ('TplinkRouterSG - Response with error; Request {} - Response {}'
-                   .format(path, response.text[:200] if response.text else ''))
+                   .format(path, self._response_excerpt(response)))
         if self._logger:
             self._logger.debug(message)
         raise ClientError(message)
@@ -445,8 +468,10 @@ class TplinkRouterSG(TplinkBaseRouter):
         if self._plain_body:
             return self._request_plain(path, data, ignore_response, ignore_errors)
 
-        is_write = 'operation=write' in data or 'operation=save' in data or 'operation=update' in data
         path, data = self._merge_path_and_body_params(path, data)
+        # Decide after the merge: a duplicated operation can remain only in the query.
+        operation = self._operation_from_request(path, data)
+        is_write = bool(operation) and operation not in _READ_OPERATIONS
 
         encrypted_data = self._aes_encrypt(data)
 
@@ -505,7 +530,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             raise
         except Exception as e:
             error = ('TplinkRouterSG - Unknown response - {}; Request {} - Response {}'
-                     .format(e, path, response.text[:200] if response.text else ''))
+                     .format(e, path, self._response_excerpt(response)))
             if decrypted_text:
                 error += ' Decrypted response - {}'.format(decrypted_text)
             elif isinstance(resp, dict) and resp.get('data'):
@@ -521,7 +546,7 @@ class TplinkRouterSG(TplinkBaseRouter):
             raise ClientError(error)
 
         error = ('TplinkRouterSG - Response with error; Request {} - Response {}'
-                 .format(path, response.text[:200] if response.text else ''))
+                 .format(path, self._response_excerpt(response)))
         if self._logger:
             self._logger.debug(error)
         raise ClientError(error)
