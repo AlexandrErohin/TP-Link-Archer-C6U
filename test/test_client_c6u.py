@@ -3046,9 +3046,8 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException):
             client.delete_ipv4_port_forward('missing')
 
-    def test_set_ipv4_dhcps(self) -> None:
-        """Read-modify-write of admin/dhcps?form=setting (AX55 capture from PR #199)."""
-        setting = {
+    def _ipv4_dhcps_router(self, setting=None, drop_writes=False, readback=None, write_error=None):
+        setting = dict(setting or {
             'enable': 'on',
             'leasetime': '120',
             'pri_dns': '',
@@ -3057,26 +3056,38 @@ class TestTPLinkClient(TestCase):
             'ipaddr_start': '192.168.0.2',
             'domain': '',
             'ipaddr_end': '192.168.0.253',
-        }
-        check_url = ''
-        check_data = ''
+        })
+        calls = []
         router_class = self.router_class
 
         class TPLinkRouterTest(router_class):
             def request(self, path: str, data: str,
-                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
-                nonlocal check_url, check_data
-                check_url = path
-                check_data = data
+                        ignore_response: bool = False, ignore_errors: bool = False):
+                calls.append((path, data, ignore_errors))
                 if 'operation=read' in data:
+                    if readback is not None and any('operation=write' in item[1] for item in calls):
+                        return readback
                     return dict(setting)
+                if not drop_writes:
+                    body = dict(parse_qsl(data, keep_blank_values=True))
+                    if 'enable' in body:
+                        setting['enable'] = body['enable']
+                if write_error is not None:
+                    raise write_error
                 return None
 
-        client = TPLinkRouterTest('', '')
+        return TPLinkRouterTest('', ''), calls, setting
+
+    def test_set_ipv4_dhcps(self) -> None:
+        """Read-modify-write of admin/dhcps?form=setting (AX55 capture from PR #199)."""
+        client, calls, setting = self._ipv4_dhcps_router()
         result = client.set_ipv4_dhcps(False)
         self.assertIsNone(result)
-        self.assertEqual(check_url, client._url_ipv4_dhcps_write)
-        body = dict(parse_qsl(check_data, keep_blank_values=True))
+        self.assertEqual(calls[0][0], client._url_ipv4_dhcps)
+        self.assertEqual(calls[0][1], 'operation=read')
+        self.assertEqual(calls[1][0], client._url_ipv4_dhcps_write)
+        self.assertTrue(calls[1][2])
+        body = dict(parse_qsl(calls[1][1], keep_blank_values=True))
         self.assertEqual(body['operation'], 'write')
         self.assertEqual(body['enable'], 'off')
         self.assertEqual(body['leasetime'], '120')
@@ -3086,11 +3097,74 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(body['ipaddr_start'], '192.168.0.2')
         self.assertEqual(body['ipaddr_end'], '192.168.0.253')
         self.assertNotIn('domain', body)
+        self.assertEqual(calls[2][1], 'operation=read')
+        self.assertEqual(setting['enable'], 'off')
 
+        calls.clear()
         client.set_ipv4_dhcps(True)
-        body = dict(parse_qsl(check_data, keep_blank_values=True))
+        body = dict(parse_qsl(calls[1][1], keep_blank_values=True))
         self.assertEqual(body['enable'], 'on')
         self.assertNotIn('domain', body)
+        self.assertEqual(setting['enable'], 'on')
+
+    def test_set_ipv4_dhcps_missing_pool(self) -> None:
+        client, calls, _ = self._ipv4_dhcps_router(setting={
+            'enable': 'on',
+            'leasetime': '120',
+            'gateway': '192.168.0.1',
+            'ipaddr_end': '192.168.0.253',
+        })
+        with self.assertRaises(ClientError) as ctx:
+            client.set_ipv4_dhcps(False)
+        self.assertIn('ipaddr_start', str(ctx.exception))
+        self.assertEqual(calls, [(client._url_ipv4_dhcps, 'operation=read', False)])
+
+    def test_set_ipv4_dhcps_not_persisted(self) -> None:
+        client, _, _ = self._ipv4_dhcps_router(drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_ipv4_dhcps(False)
+        self.assertIn('did not store', str(ctx.exception))
+
+    def test_set_ipv4_dhcps_unreadable_readback(self) -> None:
+        client, _, _ = self._ipv4_dhcps_router(readback={'enable': ''})
+        with self.assertRaises(ClientError):
+            client.set_ipv4_dhcps(False)
+
+    def test_set_ipv4_dhcps_write_error_answer(self) -> None:
+        client, calls, setting = self._ipv4_dhcps_router()
+
+        def request(path, data, ignore_response=False, ignore_errors=False):
+            calls.append((path, data, ignore_errors))
+            if 'operation=read' in data:
+                return {
+                    'enable': setting['enable'],
+                    'leasetime': '120',
+                    'gateway': '192.168.0.1',
+                    'ipaddr_start': '192.168.0.2',
+                    'ipaddr_end': '192.168.0.253',
+                }
+            return {'success': False, 'errorcode': 'Ip address pool is invalid'}
+
+        client.request = request
+        with self.assertRaises(ClientError) as ctx:
+            client.set_ipv4_dhcps(False)
+        self.assertIn('Ip address pool is invalid', str(ctx.exception))
+        self.assertEqual(len(calls), 2)
+
+    def test_set_ipv4_dhcps_write_client_error_uses_readback(self) -> None:
+        # Encrypted SG raises ClientError for a plaintext {"success": true} write.
+        client, calls, setting = self._ipv4_dhcps_router(
+            write_error=ClientError('no encrypted data block'))
+        client.set_ipv4_dhcps(False)
+        self.assertEqual(setting['enable'], 'off')
+        self.assertEqual(len(calls), 3)
+
+    def test_set_ipv4_dhcps_session_expired_on_write(self) -> None:
+        client, calls, _ = self._ipv4_dhcps_router(write_error=SessionExpired('write expired'))
+        with self.assertRaises(SessionExpired):
+            client.set_ipv4_dhcps(False)
+        self.assertEqual([item[1].split('&', 1)[0] for item in calls],
+                         ['operation=read', 'operation=write'])
 
     def test_get_status_ewan_connected_dhcp(self) -> None:
         """DHCP WAN probes wan_ipv4_dynamic; conn_status maps to ewan_connected (capture #230)."""

@@ -1951,7 +1951,22 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self.request(self._url_vpn_client_user_list, payload)
 
     def set_ipv4_dhcps(self, enable: bool) -> None:
+        """Turn the LAN IPv4 DHCP server on or off.
+
+        The write must repeat the current pool: a form without ``ipaddr_start``
+        or ``ipaddr_end`` raises ``ClientError`` and is not written. Empty DNS
+        and domain fields stay omitted, as on the AX55 capture. Some firmwares
+        answer a successful write with ``{"success": true}`` and no ``data``
+        block, so the flag is re-read afterwards. ``ClientError`` if that flag
+        is missing or unreadable, ``ClientException`` if a valid stored flag
+        does not match, ``SessionExpired`` if the session ran out.
+        """
         data = self.request(self._url_ipv4_dhcps, 'operation=read')
+        if not isinstance(data, dict):
+            raise ClientError('DHCP server settings response is not an object')
+        for key in ('ipaddr_start', 'ipaddr_end'):
+            if data.get(key) in (None, ''):
+                raise ClientError('DHCP server settings response is missing {}'.format(key))
         payload = {
             'operation': 'write',
             'enable': 'on' if enable else 'off',
@@ -1960,7 +1975,29 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             value = data.get(key, '')
             if value != '':
                 payload[key] = value
-        self.request(self._url_ipv4_dhcps_write, urlencode(payload))
+
+        # Plain request() rejects a successful write with no data block. Encrypted SG
+        # raises ClientError for that plaintext answer even with ignore_errors.
+        # SessionExpired is a ClientError subclass and must not be swallowed: a later
+        # readback that already shows the new flag would otherwise report success.
+        try:
+            answer = self.request(
+                self._url_ipv4_dhcps_write, urlencode(payload), ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - DHCP server write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+
+        stored = self.request(self._url_ipv4_dhcps, 'operation=read')
+        if self._status_flag(stored, 'enable') != enable:
+            raise ClientException(
+                'Router accepted DHCP server enable={} but did not store it'.format(enable))
 
     def set_ewan_connect(self, enable: bool) -> None:
         """Renew (`True`) or release (`False`) Ethernet WAN DHCP lease. WAN must be DHCP."""

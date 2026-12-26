@@ -481,6 +481,59 @@ class TestTPLinkC1200Client(TestCase):
             {'errorcode': 'no such callback', 'success': False},
         )
 
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_set_ipv4_dhcps_c5400x_write(self, mock_post) -> None:
+        """C5400X write keeps the pool in a form body and accepts success without data."""
+        setting = {
+            'enable': 'off',
+            'leasetime': '31',
+            'pri_dns': '208.67.222.222',
+            'snd_dns': '4.4.4.4',
+            'gateway': '192.168.1.1',
+            'ipaddr_start': '192.168.1.26',
+            'domain': '',
+            'ipaddr_end': '192.168.1.226',
+        }
+        reads = {'count': 0}
+
+        def fake_post(url, data=None, headers=None, cookies=None, timeout=None, verify=None):
+            response = Mock()
+            if data == 'operation=read':
+                reads['count'] += 1
+                current = dict(setting)
+                if reads['count'] > 1:
+                    current['enable'] = 'on'
+                response.json.return_value = {'success': True, 'data': current}
+                response.text = ''
+            else:
+                response.json.return_value = {'success': True}
+                response.text = '{"success": true}'
+            return response
+
+        mock_post.side_effect = fake_post
+        client = TplinkC5400XRouter('http://192.168.1.1', 'secret')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+        client.set_ipv4_dhcps(True)
+
+        self.assertEqual(mock_post.call_count, 3)
+        write = mock_post.call_args_list[1]
+        self.assertEqual(
+            write.args[0],
+            'http://192.168.1.1/cgi-bin/luci/;stok=stok/admin/dhcps?form=setting')
+        self.assertEqual(write.kwargs['headers']['Content-Type'], 'application/x-www-form-urlencoded')
+        body = dict(parse_qsl(write.kwargs['data'], keep_blank_values=True))
+        self.assertEqual(body['operation'], 'write')
+        self.assertEqual(body['enable'], 'on')
+        self.assertEqual(body['leasetime'], '31')
+        self.assertEqual(body['pri_dns'], '208.67.222.222')
+        self.assertEqual(body['snd_dns'], '4.4.4.4')
+        self.assertEqual(body['gateway'], '192.168.1.1')
+        self.assertEqual(body['ipaddr_start'], '192.168.1.26')
+        self.assertEqual(body['ipaddr_end'], '192.168.1.226')
+        self.assertNotIn('domain', body)
+
     def test_set_wifi(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
             def request(

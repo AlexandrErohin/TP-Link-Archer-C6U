@@ -6,6 +6,10 @@
 
 - **Deco / Halo:** `get_mesh_clients()` lists each mesh unit with the clients returned by `admin/client?form=client_list` for that unit's MAC. Merge by MAC onto `get_status()` devices for `Device.ap_name`. `get_status()` still reads one `device_mac=default` list and does not fill `ap_name`. Deco client rows have no RSSI, so `MeshClient.signal` stays `None`. A failed per-node `client_list` skips that AP. Per-node lists were confirmed on a Mercusys Halo mesh (H80X / H85X, firmware 1.2.1) and Deco X50. ([#272](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/272), [HA #478](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/478)).
 
+### Fixed
+
+- **C6U / SG / AX72 / V1_11 / C5400X / C1200:** `set_ipv4_dhcps()` re-reads the DHCP form after the write and raises if the flag was not stored. A write answer of `{"success": true}` without a `data` block is accepted; the readback decides. A form without the address pool raises `ClientError` and is not written. On C5400X / C1200 the write uses the existing form Content-Type and body-only `operation` ([#159](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/159)).
+
 ## [5.48.0] - 2026-12-25
 
 ### Added
