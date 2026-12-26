@@ -217,7 +217,7 @@ class MeshNode:
 
 @dataclass
 class MeshClient:
-    """A client associated with one mesh access point (``mesh_nclient_list``)."""
+    """A client associated with one mesh access point."""
     _macaddr: EUI48 | None = None
     _ipaddr: IPv4Address | None = None
     hostname: str | None = None
@@ -248,7 +248,7 @@ class MeshClient:
 
 @dataclass
 class MeshApClients:
-    """A mesh AP with clients from EasyMesh ``mesh_sclient_detail`` or OneMesh topology."""
+    """A mesh AP with clients from EasyMesh, OneMesh, C80, or Deco per-node ``client_list``."""
     name: str | None = None
     _macaddr: EUI48 | None = None
     _macaddr_24g: EUI48 | None = None

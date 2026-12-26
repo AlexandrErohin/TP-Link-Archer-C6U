@@ -35,6 +35,10 @@ CLIENT_LIST = {'client_list': [
     {'mac': '58-32-77-9B-38-57', 'ip': '192.168.20.4', 'name': '', 'online': False,
      'wire_type': 'wireless', 'connection_type': 'band2_4', 'interface': 'main'},
 ]}
+CLIENTS_BY_NODE = {
+    '30-16-9D-ED-B8-1C': {'client_list': [CLIENT_LIST['client_list'][0]]},
+    '30-16-9D-ED-B8-5C': {'client_list': [CLIENT_LIST['client_list'][1]]},
+}
 WLAN = {'band2_4': {'host': {'enable': True}, 'guest': {'enable': False}},
         'band5_1': {'host': {'enable': True}, 'guest': {'enable': True}}}
 WAN = {'wan': {'dial_type': 'dynamic_ip', 'ip_info': {'ip': '192.168.20.212', 'mask': '255.255.255.0',
@@ -115,7 +119,14 @@ class FakeHalo:
         if form == '/admin/system?form=logout':
             self.logged_in = False
             return self._response(200, '{}')
-        result = self.forms.get(form)
+        if form == '/admin/client?form=client_list':
+            device_mac = (request.get('params') or {}).get('device_mac', 'default')
+            if device_mac == 'default':
+                result = CLIENT_LIST
+            else:
+                result = CLIENTS_BY_NODE.get(str(device_mac).replace(':', '-').upper(), {'client_list': []})
+        else:
+            result = self.forms.get(form)
         reply = dumps({'error_code': 0, 'result': result} if result is not None else {'error_code': -1})
         pad = 16 - len(reply) % 16
         cipher = AES.new(self.aes_key, AES.MODE_CBC, self.aes_iv)
@@ -171,7 +182,21 @@ class TestTplinkHaloH50GRouter(TestCase):
         self.assertEqual(status.devices[0].type, Connection.HOST_5G)
         self.assertEqual(status.devices[0].macaddress, EUI48('5C-17-CF-A2-69-18'))
         self.assertEqual(status.devices[0].hostname, 'phone')
+        self.assertIsNone(status.devices[0].ap_name)
         self.assertEqual(client.get_ipv4_status().wan_ipv4_gateway, '192.168.20.254')
+
+    def test_get_mesh_clients(self) -> None:
+        fake = FakeHalo()
+        client = self._client(fake)
+        client.authorize()
+        fake.received.clear()
+        aps = client.get_mesh_clients()
+        self.assertEqual([ap.name for ap in aps], ['office', 'basement'])
+        self.assertEqual([mesh_client.macaddr for mesh_client in aps[0].clients], ['5C-17-CF-A2-69-18'])
+        self.assertEqual([mesh_client.macaddr for mesh_client in aps[1].clients], ['10-7B-44-92-D7-7C'])
+        requested = [body['params']['device_mac'] for form, body in fake.received
+                     if form == '/admin/client?form=client_list']
+        self.assertEqual(requested, ['30-16-9D-ED-B8-1C', '30-16-9D-ED-B8-5C'])
 
     def test_reauthorizes_when_session_is_evicted(self) -> None:
         fake = FakeHalo()

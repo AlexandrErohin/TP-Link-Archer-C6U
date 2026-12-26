@@ -9,6 +9,8 @@ from tplinkrouterc6u import (
     Connection,
     Firmware,
     MeshNode,
+    MeshApClients,
+    MeshClient,
     Status,
     Device,
     IPv4Status,
@@ -160,6 +162,7 @@ class TestTPLinkDecoClient(TestCase):
         self.assertEqual(status.devices[4].hostname, 'wireless5')
         self.assertEqual(status.devices[4].packets_sent, None)
         self.assertEqual(status.devices[4].packets_received, None)
+        self.assertIsNone(status.devices[0].ap_name)
 
     def test_get_status_optional_wlan_and_performance_failures(self) -> None:
         # X50-5G intermittently fails form=wlan with a Lua dispatcher fault or a
@@ -973,6 +976,157 @@ class TestTPLinkDecoClient(TestCase):
         self.assertEqual(calls, ['admin/device?form=device_list'] * 2)
         self.assertEqual(first.signal_5g, -47)
         self.assertEqual(second.signal_5g, -49)
+
+    def test_get_status_keeps_default_client_list(self) -> None:
+        """Per-node client_list stays on get_mesh_clients(); status must not pay N extra requests."""
+        calls = []
+
+        class TPLinkRouterTest(TPLinkDecoClient):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append((path, loads(data) if data else None))
+                if path == 'admin/network?form=wan_ipv4':
+                    return {
+                        'wan': {'ip_info': {'mac': '44:e1:52:8c:40:36', 'ip': '192.168.1.11',
+                                            'gateway': '192.168.1.1'}, 'dial_type': 'dynamic_ip'},
+                        'lan': {'ip_info': {'mac': '44:e1:52:8c:40:37', 'ip': '192.168.68.1'}},
+                    }
+                if path == 'admin/network?form=performance':
+                    return {'mem_usage': 0.43, 'cpu_usage': 0.1}
+                if path == 'admin/wireless?form=wlan':
+                    return {'band2_4': {'host': {'enable': True}, 'guest': {'enable': False}},
+                            'band5_1': {'host': {'enable': True}, 'guest': {'enable': False}}}
+                if path == 'admin/client?form=client_list':
+                    return {'client_list': [
+                        {'mac': 'cf:51:c9:04:e1:02', 'ip': '192.168.68.101', 'name': 'd2lyZWxlc3Mx',
+                         'online': True, 'wire_type': 'wireless', 'connection_type': 'band5',
+                         'interface': 'main'},
+                    ]}
+                raise AssertionError(path)
+
+        client = TPLinkRouterTest('', '')
+        status = client.get_status()
+
+        client_list_calls = [payload for path, payload in calls if path == 'admin/client?form=client_list']
+        self.assertEqual(client_list_calls, [{'operation': 'read', 'params': {'device_mac': 'default'}}])
+        self.assertNotIn('admin/device?form=device_list', [path for path, _ in calls])
+        self.assertIsNone(status.devices[0].ap_name)
+
+    def test_get_mesh_clients(self) -> None:
+        device_list = {'device_list': [
+            {'role': 'master', 'nickname': 'Living Room', 'mac': 'F0-09-0D-FA-29-7C'},
+            {'role': 'slave', 'nickname': 'Kids', 'mac': 'F0-09-0D-FA-29-84'},
+            {'role': 'slave', 'nickname': 'no-mac-skipped'},
+        ]}
+        clients_by_mac = {
+            'F0-09-0D-FA-29-7C': {'client_list': [
+                {'mac': 'cf:51:c9:04:e1:02', 'ip': '192.168.68.101', 'name': 'd2lyZWxlc3Mx',
+                 'online': True, 'wire_type': 'wireless', 'connection_type': 'band5',
+                 'interface': 'main', 'client_type': 'phone'},
+                {'mac': '5f:f8:08:28:af:54', 'ip': '192.168.68.100', 'name': 'd2lyZWQx',
+                 'online': True, 'wire_type': 'wired', 'connection_type': 'wired',
+                 'interface': 'main'},
+                {'mac': '92:28:a8:b7:d5:e6', 'ip': '192.168.68.102', 'name': 'd2lyZWxlc3My',
+                 'online': False, 'wire_type': 'wireless', 'connection_type': 'band5',
+                 'interface': 'main'},
+                {'name': 'missing-mac-skipped', 'online': True},
+            ]},
+            'F0-09-0D-FA-29-84': {'client_list': [
+                {'mac': '19:90:f7:61:66:b2', 'ip': '192.168.68.104', 'name': 'd2lyZWxlc3M0',
+                 'online': True, 'wire_type': 'wireless', 'connection_type': 'band5',
+                 'interface': 'guest'},
+            ]},
+        }
+        requested_macs = []
+
+        class TPLinkRouterTest(TPLinkDecoClient):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/device?form=device_list':
+                    return device_list
+                if path == 'admin/client?form=client_list':
+                    mac = loads(data)['params']['device_mac']
+                    requested_macs.append(mac)
+                    return clients_by_mac[mac]
+                raise AssertionError(path)
+
+        client = TPLinkRouterTest('', '')
+        result = client.get_mesh_clients()
+
+        self.assertEqual(requested_macs, ['F0-09-0D-FA-29-7C', 'F0-09-0D-FA-29-84'])
+        self.assertEqual(len(result), 2)
+        self.assertIsInstance(result[0], MeshApClients)
+        self.assertEqual(result[0].name, 'Living Room')
+        self.assertEqual(result[0].macaddr, 'F0-09-0D-FA-29-7C')
+        self.assertEqual(len(result[0].clients), 2)
+        self.assertIsInstance(result[0].clients[0], MeshClient)
+        self.assertEqual(result[0].clients[0].macaddr, 'CF-51-C9-04-E1-02')
+        self.assertEqual(result[0].clients[0].hostname, 'wireless1')
+        self.assertEqual(result[0].clients[0].ipaddr, '192.168.68.101')
+        self.assertEqual(result[0].clients[0].connection_type, 'band5')
+        self.assertEqual(result[0].clients[0].guest, 'main')
+        self.assertEqual(result[0].clients[0].device_type, 'phone')
+        self.assertFalse(result[0].clients[0].is_wired)
+        self.assertIsNone(result[0].clients[0].signal)
+        self.assertEqual(result[0].clients[1].macaddr, '5F-F8-08-28-AF-54')
+        self.assertTrue(result[0].clients[1].is_wired)
+        self.assertEqual(result[1].name, 'Kids')
+        self.assertEqual(len(result[1].clients), 1)
+        self.assertEqual(result[1].clients[0].hostname, 'wireless4')
+        self.assertEqual(result[1].clients[0].guest, 'guest')
+        self.assertFalse(result[1].clients[0].is_wired)
+
+    def test_get_mesh_clients_skips_failed_node(self) -> None:
+        """A failing per-node client_list must not abort get_mesh_clients."""
+        device_list = {'device_list': [
+            {'role': 'master', 'nickname': 'Living Room', 'mac': 'F0-09-0D-FA-29-7C'},
+            {'role': 'slave', 'nickname': 'Kids', 'mac': 'F0-09-0D-FA-29-84'},
+        ]}
+
+        class TPLinkRouterTest(TPLinkDecoClient):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/device?form=device_list':
+                    return device_list
+                if path == 'admin/client?form=client_list':
+                    mac = loads(data)['params']['device_mac']
+                    if mac == 'F0-09-0D-FA-29-7C':
+                        raise ClientError('client_list failed')
+                    return {'client_list': [
+                        {'mac': '19:90:f7:61:66:b2', 'ip': '192.168.68.104', 'name': 'd2lyZWxlc3M0',
+                         'online': True, 'wire_type': 'wireless', 'connection_type': 'band5',
+                         'interface': 'guest'},
+                    ]}
+                raise AssertionError(path)
+
+        client = TPLinkRouterTest('', '')
+        result = client.get_mesh_clients()
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].name, 'Kids')
+        self.assertEqual(result[0].clients[0].macaddr, '19-90-F7-61-66-B2')
+
+    def test_get_mesh_clients_device_list_error_propagates(self) -> None:
+        class TPLinkRouterTest(TPLinkDecoClient):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/device?form=device_list':
+                    raise ClientError('device_list failed')
+                raise AssertionError(path)
+
+        client = TPLinkRouterTest('', '')
+        with self.assertRaises(ClientError):
+            client.get_mesh_clients()
+
+    def test_get_mesh_clients_empty_device_list(self) -> None:
+        class TPLinkRouterTest(TPLinkDecoClient):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == 'admin/device?form=device_list':
+                    return {'device_list': []}
+                raise AssertionError(path)
+
+        self.assertEqual(TPLinkRouterTest('', '').get_mesh_clients(), [])
 
     def test_reboot_mesh_node_absent(self) -> None:
         # EasyMesh-only write: method lives on TplinkBaseRouter, not AbstractRouter.

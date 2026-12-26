@@ -118,7 +118,7 @@ try:
     except NotImplementedError:
         pass
 
-    # EasyMesh clients per AP (C6U/SG/C80). Merge onto status.devices by MAC for ap_name / signal
+    # Mesh clients per AP (C6U/SG/C80/Deco/Halo). Merge onto status.devices by MAC for ap_name / signal
     try:
         for ap in router.get_mesh_clients():
             print(f"{(ap.name or ''):24} {ap.macaddr} clients={len(ap.clients)}")
@@ -213,11 +213,11 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | Function | Args | Description | Return |
 |---|---|---|---|
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
-| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
+| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
 | get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail skips that AP, while `SessionExpired` is raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style; per-node `client_list` on Deco / Halo). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail or Deco per-node `client_list` skips that AP, while `SessionExpired` is raised. Deco / Halo client rows have no RSSI, so `MeshClient.signal` stays `None`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -371,7 +371,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | traffic_usage | total traffic usage (bytes) | int, None |
 | signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
 | active | Is active device | bool |
-| ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
+| ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh and on Deco / Halo this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
 | frequency | frequency | str |
 
@@ -402,6 +402,8 @@ firmware error (no mesh) returns `[]` and latches off further probes; network er
 is per-band dBm in `signal_2g` / `signal_5g` (plus rx/tx rates); connection state is in
 `group_status` and is also copied to shared `status` so callers that only read `status` work across
 families. `internet_status`, hardware/firmware versions and `wired_ports` are Deco-only.
+`get_mesh_clients()` asks `client_list` once per unit MAC. The default `get_status()` list has no
+node identity. Client rows have no RSSI.
 
 | Field | Description | Type |
 |---|---|---|
@@ -436,10 +438,11 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`, or
-C80-style inline `mesh_nclient_list` via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, MR/VR cgi `ONEMESH_TOPO`,
+C80-style inline `mesh_nclient_list`, or Deco / Halo per-node `client_list` via
+`get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
-by matching MAC.
+by matching MAC. Deco / Halo client rows have no per-client RSSI.
 
 | Field | Description | Type |
 |---|---|---|
@@ -454,7 +457,7 @@ by matching MAC.
 | clients | clients associated with this AP | [[MeshClient]](#MeshClient) |
 
 ### <a id="MeshClient">MeshClient</a>
-A client under one mesh AP (`mesh_nclient_list` entry).
+A client under one mesh AP (`mesh_nclient_list` or Deco / Halo `client_list` entry).
 
 | Field | Description | Type |
 |---|---|---|
@@ -463,12 +466,12 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 | ipaddr | client ip address | str, None |
 | ipaddress | client ip address | ipaddress.IPv4Address, None |
 | hostname | client name | str, None |
-| connection_type | connection type, like - `2.4G` (OneMesh main-node clients may use `wire_type`) | str, None |
-| guest | guest flag from the firmware, like - `NON_GUEST` | str, None |
-| device_type | device type from the firmware when present | str, None |
-| signal | signal strength | int, None |
+| connection_type | connection type, like - `2.4G` (OneMesh main-node clients may use `wire_type`; Deco / Halo keep the firmware band, like `band5`) | str, None |
+| guest | guest flag from the firmware, like - `NON_GUEST`. Deco / Halo use `interface` (`main` / `guest` / `iot`) | str, None |
+| device_type | device type from the firmware when present. Deco / Halo map `client_type` | str, None |
+| signal | signal strength. Deco / Halo client rows have no RSSI, so this stays `None` | int, None |
 | rx_rate / tx_rate | PHY rates (Mbps) when present | int, None |
-| is_wired | whether the client is wired | bool, None |
+| is_wired | whether the client is wired. Deco / Halo map `wire_type` (`wired` / `wireless`); missing `wire_type` stays `None` | bool, None |
 
 ### <a id="IPv4Reservation">IPv4Reservation</a>
 | Field | Description | Type |

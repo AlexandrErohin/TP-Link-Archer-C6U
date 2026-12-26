@@ -6,7 +6,9 @@ from collections.abc import Callable
 from logging import Logger
 from tplinkrouterc6u.common.helper import get_ip, get_mac, get_value
 from tplinkrouterc6u.common.package_enum import Connection
-from tplinkrouterc6u.common.dataclass import Firmware, Status, Device, IPv4Status, LTEStatus, MeshNode
+from tplinkrouterc6u.common.dataclass import (
+    Firmware, Status, Device, IPv4Status, LTEStatus, MeshNode, MeshApClients, MeshClient,
+)
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from tplinkrouterc6u.client.c6u import TplinkEncryption
 from tplinkrouterc6u.common.exception import ClientException, ClientError
@@ -106,6 +108,60 @@ class TPLinkDecoClient(TplinkEncryption, AbstractRouter):
             ))
 
         return nodes
+
+    def get_mesh_clients(self) -> list[MeshApClients]:
+        """Return mesh APs with the clients associated to each unit.
+
+        ``get_status()`` reads one ``client_list`` with ``device_mac=default``,
+        which carries no node identity. Each unit MAC returns only that unit's
+        clients, so callers can merge ``ap_name`` onto status devices by MAC.
+        Per-node queries stay here: ``client_list`` is already a slow Deco
+        endpoint, and a status poll must not become one extra request per unit.
+        Deco client rows have no RSSI, so ``MeshClient.signal`` stays ``None``.
+        A failed per-node ``client_list`` skips that AP.
+        """
+        aps = []
+        for item in self._fetch_devices():
+            if not isinstance(item, dict) or not item.get('mac'):
+                continue
+            ap_mac = item['mac']
+            try:
+                data = self.request(
+                    'admin/client?form=client_list',
+                    dumps({"operation": "read", "params": {"device_mac": ap_mac}}),
+                ) or {}
+            except Exception:
+                # One satellite must not drop attribution for the rest of the mesh.
+                continue
+            clients = []
+            client_list = data.get('client_list')
+            if not isinstance(client_list, list):
+                client_list = []
+            for nclient in client_list:
+                if not isinstance(nclient, dict) or not nclient.get('mac') or not nclient.get('online'):
+                    continue
+                client = MeshClient()
+                client._macaddr = get_mac(nclient['mac'])
+                if nclient.get('ip'):
+                    client._ipaddr = get_ip(nclient['ip'])
+                name = nclient.get('name')
+                client.hostname = self._decode_name(name) if name is not None else None
+                client.connection_type = nclient.get('connection_type')
+                # Deco marks guest/main/iot on ``interface``; there is no EasyMesh guest flag.
+                client.guest = nclient.get('interface')
+                client.device_type = nclient.get('client_type')
+                wire_type = nclient.get('wire_type')
+                if wire_type == 'wired':
+                    client.is_wired = True
+                elif wire_type == 'wireless':
+                    client.is_wired = False
+                clients.append(client)
+            ap_entry = MeshApClients()
+            ap_entry.name = item.get('nickname', '')
+            ap_entry._macaddr = get_mac(ap_mac)
+            ap_entry.clients = clients
+            aps.append(ap_entry)
+        return aps
 
     @staticmethod
     def _to_int(value) -> int | None:
