@@ -35,7 +35,9 @@ from tplinkrouterc6u.common.dataclass import (
     ParentalControlProfile,
     ParentalControlDevice,
     RouterPortStatus,
+    SecuritySettings,
 )
+from collections import Counter
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from abc import abstractmethod
@@ -372,6 +374,13 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_access_control_enable = 'admin/access_control?form=enable'
         self._url_access_control_mode = 'admin/access_control?form=mode'
         self._url_access_control_black_list = 'admin/access_control?form=black_list'
+        # Security / NAT / Administration pages read by get_security_settings().
+        self._url_administration_remote = 'admin/administration?form=remote'
+        self._url_administration_https = 'admin/administration?form=https'
+        self._url_nat_dmz = 'admin/nat?form=dmz'
+        self._url_security_firewall = 'admin/security_settings?form=new_enable'
+        self._url_upnp_enable = 'admin/upnp?form=enable'
+        self._url_upnp_service = 'admin/upnp?form=service'
         # No ``operation`` in the URL: TplinkRouterJson keeps a URL value over the body one,
         # so a write sent to ``...&operation=read`` would silently become a read.
         self._url_device_isolation_enable = 'admin/iot_security?form=enable'
@@ -1461,6 +1470,98 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
+
+    def _security_read(self, path: str, operation: str = 'read'):
+        """Read one security/settings form, or ``None`` when the firmware lacks it.
+
+        Only a missing form (``ClientError``) maps to ``None``; ``SessionExpired``
+        still propagates so an expired session is never read as "feature absent".
+        """
+        try:
+            return self._request_form(path, operation)
+        except SessionExpired:
+            raise
+        except ClientError:
+            return None
+
+    def get_security_settings(self) -> SecuritySettings:
+        """Remote management, DMZ, UPnP, port forwards, SPI firewall and Access Control.
+
+        Read-only overview of the Security, NAT and Administration pages. Counts
+        only: no client names, MACs or the WAN address. A page the firmware lacks
+        leaves its own fields ``None`` instead of failing the whole call.
+        Verified on Archer AX23 v2.0 (``TplinkRouterSG``). ``SessionExpired`` when
+        the session ran out.
+        """
+        remote = self._security_read(self._url_administration_remote)
+        https = self._security_read(self._url_administration_https)
+        dmz = self._security_read(self._url_nat_dmz)
+        firewall = self._security_read(self._url_security_firewall)
+        upnp = self._security_read(self._url_upnp_enable)
+        access_control = self._security_read(self._url_access_control_enable)
+        forwards = self._security_rows(self._security_read(self._url_ipv4_port_forwards, 'load'))
+        mappings = self._security_rows(self._security_read(self._url_upnp_service, 'load'))
+        mode = self._security_read(self._url_access_control_mode)
+
+        def flag(data, key):
+            return self._status_flag(data, key, required=False) if isinstance(data, dict) else None
+
+        settings = SecuritySettings(
+            remote_management=flag(remote, 'enable'),
+            local_https=flag(https, 'https_enable'),
+            dmz=flag(dmz, 'enable'),
+            upnp=flag(upnp, 'enable'),
+            spi_firewall=flag(firewall, 'enable'),
+            ping_from_wan=flag(firewall, 'wan_ping'),
+            ping_from_lan=flag(firewall, 'lan_ping'),
+            access_control=flag(access_control, 'enable'),
+        )
+        if isinstance(remote, dict):
+            settings.remote_management_any_address = {
+                'all': True, 'specified': False}.get(remote.get('managers'))
+            settings.remote_management_http_port = self._security_int(remote.get('http_port'))
+            settings.remote_management_https_port = self._security_int(remote.get('https_port'))
+        if settings.dmz:
+            settings.dmz_host = dmz.get('ipaddr') or None
+        if mappings is not None:
+            settings.upnp_mappings = len(mappings)
+            settings.upnp_mappings_by_protocol = dict(Counter(
+                str(row['protocol']).upper() for row in mappings
+                if isinstance(row, dict) and row.get('protocol')))
+        if forwards is not None:
+            settings.port_forwards = len(forwards)
+            settings.port_forwards_enabled = sum(
+                1 for row in forwards
+                if isinstance(row, dict) and self._status_flag(row, 'enable', required=False))
+        if isinstance(mode, dict):
+            settings.access_control_mode = {
+                'black': 'blacklist', 'white': 'whitelist'}.get(mode.get('access_mode'))
+        if settings.access_control_mode == 'blacklist':
+            blocked = self._security_rows(
+                self._security_read(self._url_access_control_black_list, 'load'))
+            settings.access_control_blocked = None if blocked is None else len(blocked)
+        return settings
+
+    @staticmethod
+    def _security_rows(data) -> list | None:
+        """A bare list, a ``{"list": [...]}`` envelope, or ``{}``/``None`` as empty/absent."""
+        if data is None:
+            return None
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            if not data:
+                return []
+            value = data.get('list')
+            return value if isinstance(value, list) else []
+        return None
+
+    @staticmethod
+    def _security_int(value) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
     def _load_parental_profile_rows(self) -> list:
         # These forms answer with the success envelope, so a plain request() is enough.
