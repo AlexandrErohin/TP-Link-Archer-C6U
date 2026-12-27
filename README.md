@@ -203,6 +203,7 @@ or `EU CE RED` (Archer AX72 v1.0 firmware 1.4.5) is retried once with a plain fo
 body; later polls on that client stay on that transport. HTTP stays encrypted.
 Encrypted `TplinkRouterSG` sends reads (`read` / `load` / `list` / `loadDevice`) as a
 `sign=&data=` string and mutations as a form dict, matching the BE-series write path.
+`add_ipv4_reservation()` uses a JSON body instead when the firmware accepts one (Archer BE550 v2.0).
 Classic LuCI historically
 retries login once after a malformed or 403 response; `get_client_safe`
 disables that second try so a wrong password never burns two attempts — on a

@@ -1092,6 +1092,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             if row_ip and str(get_ip(row_ip)) == ip:
                 raise ClientException('IP {} is already reserved for {}'.format(ip, item.get('mac')))
 
+    def _insert_ipv4_reservation(self, path: str, row: dict) -> None:
+        self.request(path, urlencode({'operation': 'insert', 'new': dumps(row)}))
+
     def add_ipv4_reservation(self, macaddr: str, ipaddr: str, comment: str = '', enable: bool = True,
                              verify: bool = True) -> None:
         """Add an IPv4 DHCP address reservation.
@@ -1117,14 +1120,13 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         # The Archer AX web UI sends the name as ``hostname`` and the router
         # derives ``comment`` from it (AX1800 v1.20 stores an empty name when
         # only ``comment`` is sent); other firmware reads ``comment``.
-        new = dumps({
+        self._insert_ipv4_reservation(path, {
             'mac': mac,
             'ip': ip,
             'comment': comment,
             'hostname': comment,
             'enable': 'on' if enable else 'off',
         })
-        self.request(path, urlencode({'operation': 'insert', 'new': new}))
 
         if verify:
             rows, _ = self._load_ipv4_reservation_rows()
