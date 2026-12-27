@@ -4,7 +4,7 @@
 
 ### Added
 
-- **C6U / SG / AX72 / V1_11:** `get_qos()` returns the read-only `QoSSettings` overview (enabled, total up/download bandwidth in Mbit/s) from `smart_network?form=qos`, converting the form's own unit. `mode` / `bandwidth_mode` stay `None` (this form has no such fields). C5400X keeps its own forms. Verified on Archer AX23 v2.0 (firmware 1.1.2 Build 20250814).
+- **C6U / SG / AX72 / V1_11:** `get_qos()` returns the read-only `QoSSettings` overview (enabled, total up/download bandwidth in Mbit/s) from `smart_network?form=qos`, converting the form's own unit. `mode` / `bandwidth_mode` stay `None` (this form has no such fields). C5400X keeps its own forms. Verified on Archer AX23 v2.0 (firmware 1.1.2 Build 20250814). ([#320](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/320)).
 - **Deco / Halo:** `get_mesh_clients()` lists each mesh unit with the clients returned by `admin/client?form=client_list` for that unit's MAC. Merge by MAC onto `get_status()` devices for `Device.ap_name`. `get_status()` still reads one `device_mac=default` list and does not fill `ap_name`. Deco client rows have no RSSI, so `MeshClient.signal` stays `None`. A failed per-node `client_list` skips that AP. Per-node lists were confirmed on a Mercusys Halo mesh (H80X / H85X, firmware 1.2.1) and Deco X50. ([#272](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/272), [HA #478](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/478)).
 
 ### Fixed
