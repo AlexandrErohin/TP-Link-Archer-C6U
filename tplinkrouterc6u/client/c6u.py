@@ -1106,8 +1106,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         duplicate MAC/IP or a full table, and reloaded afterwards to make sure
         the row was stored: Archer AX1800 v1.20 answers ``success: true`` to an
         insert into a full table (64 rules) without saving anything.
-        Raises ClientException in those cases. ``TplinkRouterSG`` can send one extra read
-        before the insert even without ``verify``, to find out which encoding the router takes.
+        Raises ClientException in those cases. ``TplinkRouterSG`` sends one extra read
+        before the insert, even without ``verify``, until the router has accepted JSON once.
         """
         mac = str(get_mac(macaddr))
         ip = self._parse_reservation_ip(ipaddr) if verify else ipaddr

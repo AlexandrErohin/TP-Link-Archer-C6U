@@ -75,8 +75,7 @@ class TplinkRouterSG(TplinkBaseRouter):
         # GDPR firmwares over HTTPS reject sign/data and expect a plain form
         # body. Latched for the life of this client after one such rejection.
         self._plain_body = False
-        # None until the router has given a clear answer (see _accepts_json).
-        self._json_reservations: bool | None = None
+        self._json_reservations = False
 
     def supports(self) -> bool:
         """Check if this router uses the SG encryption scheme.
@@ -478,7 +477,7 @@ class TplinkRouterSG(TplinkBaseRouter):
 
         return self._request_encrypted(path, data, 'form' if is_write else 'query', ignore_response, ignore_errors)
 
-    def _request_json(self, path: str, payload: dict, ignore_errors: bool = False) -> dict | None:
+    def _request_json(self, path: str, payload: dict) -> dict | None:
         """Send ``payload`` as JSON inside a JSON envelope.
 
         The BE550 v2.0 web UI does this for the endpoints it calls with a ``/v2`` prefix. The
@@ -486,8 +485,7 @@ class TplinkRouterSG(TplinkBaseRouter):
         """
         if self._logged is False:
             raise Exception('Not authorised')
-        return self._request_encrypted(path, json.dumps(payload, separators=(',', ':')), 'json',
-                                       ignore_errors=ignore_errors)
+        return self._request_encrypted(path, json.dumps(payload, separators=(',', ':')), 'json')
 
     def _request_encrypted(self, path: str, data: str, encoding: str,
                            ignore_response: bool = False,
@@ -573,32 +571,27 @@ class TplinkRouterSG(TplinkBaseRouter):
             self._logger.debug(error)
         raise ClientError(error)
 
-    def _accepts_json(self, path: str) -> bool | None:
-        """Probe with a read, so a firmware that only knows forms never gets a JSON write.
-
-        None means the answer could not be read. That can be a passing router error, so it must
-        not be remembered as a no.
-        """
+    def _accepts_json(self, path: str) -> bool:
+        """Probe with a read, so a firmware that only knows forms never gets a JSON write."""
         try:
-            table = self._request_json(path, {'operation': 'load'}, ignore_errors=True)
+            table = self._request_json(path, {'operation': 'load'})
         except SessionExpired:
             raise
         except ClientError:
-            return None
+            return False
         return isinstance(table, list) or (isinstance(table, dict) and 'list' in table)
 
     def _insert_ipv4_reservation(self, path: str, row: dict) -> None:
         """Archer BE550 v2.0 (1.3.3) answers a form insert with HTTP 500 and stores nothing.
 
-        Without a clear answer from the probe the form is used for this insert only: a firmware
-        that cannot answer JSON at all still needs it, and on a BE550 it fails without storing.
+        Only a yes from the probe is remembered. A passing router error can look like a refusal,
+        and remembering it would keep a BE550 on the form until the client is recreated.
         """
         if self._plain_body:
             return super()._insert_ipv4_reservation(path, row)
-        if self._json_reservations is None:
-            self._json_reservations = self._accepts_json(path)
-        if not self._json_reservations:
+        if not self._json_reservations and not self._accepts_json(path):
             return super()._insert_ipv4_reservation(path, row)
+        self._json_reservations = True
         # The web UI generates the key and the router stores it with the row.
         new = {'key': token_urlsafe(16)[:21], 'hostname': row['hostname'], 'ip': row['ip'],
                'mac': row['mac'], 'enable': row['enable']}

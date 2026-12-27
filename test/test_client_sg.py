@@ -34,7 +34,7 @@ class TestTPLinkClientSG(TestTPLinkClient):
     def _reservation_router(self, *args, **kwargs):
         """The shared tests stub request(), as a firmware that takes form inserts."""
         client, calls = super()._reservation_router(*args, **kwargs)
-        client._json_reservations = False
+        client._accepts_json = lambda path: False
         return client, calls
 
 
@@ -42,12 +42,8 @@ class TestTplinkRouterSGJsonReservations(TestCase):
     """Archer BE550 v2.0 (1.3.3): its web UI loads and inserts reservations as JSON."""
     PATH = 'admin/dhcps?form=reservation'
 
-    def _router(self, takes_json: bool = True, refuses_clearly: bool = False):
-        """A fake router with real encryption. Returns the client and the decrypted requests.
-
-        A firmware that does not take JSON answers it with an unreadable body, or with a
-        readable error if ``refuses_clearly``.
-        """
+    def _router(self, takes_json: bool = True):
+        """A fake router with real encryption. Returns the client and the decrypted requests."""
         client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
         client._logged, client._stok, client._sysauth = True, 'test_stok', 'test_sysauth'
         client._aes_key, client._aes_iv, client._seq = '1234567890123456', '6543210987654321', 100
@@ -61,10 +57,6 @@ class TestTplinkRouterSGJsonReservations(TestCase):
             body = json.loads(text) if as_json else {**dict(parse_qsl(query)), **dict(parse_qsl(text))}
             sent.append((url, headers['Content-Type'], envelope, body))
             response = Mock(status_code=200, text='')
-            if as_json and not takes_json and refuses_clearly:
-                answer = {'success': False, 'errorcode': 'invalid args'}
-                response.json.return_value = {'data': client._aes_encrypt(json.dumps(answer))}
-                return response
             if (as_json and not takes_json) or (takes_json and not as_json and body['operation'] == 'insert'):
                 response.text = client._aes_encrypt('not json')
                 response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
@@ -101,7 +93,7 @@ class TestTplinkRouterSGJsonReservations(TestCase):
         self.assertEqual(client._hash, sha256(encrypted.encode()).hexdigest())
         self.assertEqual(sent[-1][2]['sign'], client._build_request_signature(len(encrypted)))
 
-    def test_firmware_is_asked_once_and_only_with_a_read(self) -> None:
+    def test_firmware_with_json_is_asked_once_and_only_with_a_read(self) -> None:
         client, sent, _, fake_post = self._router()
         with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
             client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
@@ -116,36 +108,41 @@ class TestTplinkRouterSGJsonReservations(TestCase):
         self.assertEqual([s[1] for s in inserts], ['application/x-www-form-urlencoded'])
         self.assertEqual(rows[0]['comment'], 'printer')
 
-    def test_clear_refusal_is_remembered(self) -> None:
-        client, sent, rows, fake_post = self._router(takes_json=False, refuses_clearly=True)
+    def test_firmware_without_json_is_asked_before_every_insert(self) -> None:
+        client, sent, rows, fake_post = self._router(takes_json=False)
         with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
             client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
             client.add_ipv4_reservation('02:00:00:00:00:18', '192.168.0.118', verify=False)
-        self.assertIs(client._json_reservations, False)
-        self.assertEqual([s[3]['operation'] for s in sent], ['load', 'insert', 'insert'])
+        self.assertEqual([s[3]['operation'] for s in sent], ['load', 'insert', 'load', 'insert'])
         self.assertEqual(len(rows), 2)
 
     def test_passing_router_error_is_not_remembered(self) -> None:
-        client, sent, rows, fake_post = self._router()
-        failed = []
-
-        def flaky_post(url, data=None, headers=None, **kwargs):
-            if not failed:
-                failed.append(url)
+        refusal = {'success': False, 'errorcode': 'busy'}
+        for kind in ('unreadable', 'readable', 'readable and encrypted'):
+            with self.subTest(kind):
+                client, sent, rows, fake_post = self._router()
                 response = Mock(status_code=503, text='Service Unavailable')
-                response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
-                return response
-            return fake_post(url, data=data, headers=headers, **kwargs)
+                if kind == 'unreadable':
+                    response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+                elif kind == 'readable':
+                    response.json.return_value = refusal
+                else:
+                    response.json.return_value = {'data': client._aes_encrypt(json.dumps(refusal))}
+                failed = []
 
-        with patch('tplinkrouterc6u.client.sg.post', side_effect=flaky_post):
-            with self.assertRaises(ClientError):
-                client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
-            self.assertIsNone(client._json_reservations)
-            self.assertEqual(rows, [])
-            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
-        self.assertIs(client._json_reservations, True)
-        self.assertEqual(sent[-1][1], 'application/json')
-        self.assertEqual(len(rows), 1)
+                def flaky_post(*args, **kwargs):
+                    if not failed:
+                        failed.append(True)
+                        return response
+                    return fake_post(*args, **kwargs)
+
+                with patch('tplinkrouterc6u.client.sg.post', side_effect=flaky_post):
+                    with self.assertRaises(ClientError):
+                        client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+                    self.assertEqual(rows, [])
+                    client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+                self.assertEqual(sent[-1][1], 'application/json')
+                self.assertEqual(len(rows), 1)
 
     def test_table_wrapped_in_a_list_key_counts_as_json(self) -> None:
         client, _, _, _ = self._router()
@@ -157,7 +154,7 @@ class TestTplinkRouterSGJsonReservations(TestCase):
         with patch.object(client, '_request_json', side_effect=SessionExpired('timeout')):
             with self.assertRaises(SessionExpired):
                 client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
-        self.assertIsNone(client._json_reservations)
+        self.assertFalse(client._json_reservations)
 
 
 class TestTplinkRouterSGUnit(TestCase):
