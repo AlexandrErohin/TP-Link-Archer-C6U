@@ -218,7 +218,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
 | get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
-| get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
+| get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`). On C6U / SG / AX72 / V1_11 / C5400X / C1200, `wan_ipv6_conn_status` for `pppoev6` comes from `wan_ipv6_pppoe`; a `ClientError` on that read leaves the status `None` while the address and `ipv6_site_prefix` stay filled. `ipv6_site_prefix` is still read from `wan_ipv6_dynamic`. `SessionExpired` is raised | [IPv6Status](#IPv6Status) |
 | get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
 | get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style; per-node `client_list` on Deco / Halo). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail or Deco per-node `client_list` skips that AP, while `SessionExpired` is raised. Deco / Halo client rows have no RSSI, so `MeshClient.signal` stays `None`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
@@ -237,6 +237,9 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | unblock_device | mac: str | Remove a device from the Access Control blacklist; enable/mode stay as they are (Archer C80 / C24, C6U / SG family). On C6U / SG a MAC that is not listed is left alone; `ClientException` if the router kept the entry, the MAC is ambiguous, or the other readable MACs changed after the indexed remove |   |
 | get_device_isolation |   | Security → Device Isolation enable flag and isolated MAC list (`iot_security`; C6U / SG / AX72 / V1_11). Not guest or AP isolation. Unreadable enable stays `None`. `SessionExpired` if the session ran out. Verified on Archer AX55 v2.0 | [[DeviceIsolationStatus]](#device_isolation_status) |
 | set_device_isolation | enable: bool | Turn Security → Device Isolation on/off (C6U / SG / AX72 / V1_11). Uses `true`/`false` (not LuCI `on`/`off`); re-reads afterwards. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match; `SessionExpired` if the session ran out on the write or the readback |   |
+| led_status |   | Whether the router LEDs are on (C6U / SG / AX72 / V1_11). `None` when the flag is unreadable; `ClientError` when the firmware has no LED form; `SessionExpired` if the session ran out | bool, None |
+| set_led | enable: bool | Turn the router LEDs on or off and re-read the setting (C6U / SG / AX72 / V1_11). A write answer of `{"success": true}` without a `data` block is accepted; the readback decides. `ClientError` if the readback flag is missing/unreadable; `ClientException` if a valid stored flag does not match; `SessionExpired` if the session ran out on the write or the readback |   |
+| led_night_mode_status |   | Whether the LED night schedule is on (C6U / SG / AX72 / V1_11). Read only. `None` when the flag is unreadable; `ClientError` when the firmware has no LED night-mode form; `SessionExpired` if the session ran out | bool, None |
 | get_parental_controls |   | Basic → Parental Controls profiles with their devices, Internet pause flag and time limits (`smart_network` patrol forms; C6U / SG / AX72 / V1_11). Missing optional fields stay `None`. Bedtime fields are the C6 workday/weekend minutes; Archer AX `mon_time`…`sun_time` hour masks are not mapped. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` | [[ParentalControlProfile]](#parental_control_profile) |
 | set_parental_control_internet_blocked | owner_id: str, blocked: bool | Pause (`True`) or resume Internet access of a Parental Controls profile, like the web UI button (C6U / SG / AX72 / V1_11). Re-reads afterwards. `ClientException` for an unknown `owner_id` or when the value was not stored; `ClientError` if the readback flag is unreadable; `SessionExpired` if the session ran out on the read or the write. Verified on Archer C6 v2.0; SG / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 raise `NotImplementedError` |   |
 | get_ipv4_dhcp_leases |   | Gets IPv4 addresses assigned via DHCP | [[IPv4DHCPLease]](#IPv4DHCPLease) |
@@ -250,7 +253,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_speed_test |   | Result of the router's own speed test, Mbit/s (Archer C5400X) | [SpeedTest](#speed_test) |
 | start_speed_test |   | Starts the router's own speed test (Archer C5400X). Loads the WAN for a while — avoid binding to a casual HA button. Call get_speed_test until its status is idle or fail, without logging out in between (like the web page) |   |
 | get_wan_port_speed |   | Internet port Speed & Duplex value (`auto`, `1000F`, …) and the choices the router offers (Archer C5400X) | [WanPortSpeed](#wan_port_speed) |
-| get_qos |   | Whether QoS is on and the total bandwidth it shares out, Mbit/s (Archer C5400X) | [QoSSettings](#qos_settings) |
+| get_qos |   | Whether QoS is on and the total up/download bandwidth it shares out, Mbit/s (C6U / SG / AX72 / V1_11 via `smart_network?form=qos`; C5400X / C1200 via their own forms). `mode` / `bandwidth_mode` stay `None` on the C6U / SG form. A missing or unknown unit leaves that bandwidth `None`. `ClientError` if the form is missing or the reply is unreadable; `SessionExpired` if the session ran out. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [QoSSettings](#qos_settings) |
 | get_firmware_update |   | Installed firmware and, from TP-Link's cloud as the web UI shows it, the newest version and whether it is newer (Archer C5400X). Read only: it never starts the upgrade. Cloud fields stay empty/`None` without WAN or a TP-Link ID (local-only integrations should treat that as expected) | [FirmwareUpdate](#firmware_update) |
 | get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (Archer C5400X) | [RebootSchedule](#reboot_schedule) |
 | set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off (Archer C5400X); what is not given keeps its current value. The router applies it only when its time comes from the internet |   |
@@ -272,7 +275,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | remove_wifi_off_period |   | Remove the first off period, keeping the others (Archer C5400X) |   |
 | wps_status |   | Is WPS on (Archer C5400X) | bool, None |
 | guest_network_access |   | Whether guests may access each other and the local network (Archer C5400X) | [GuestNetworkAccess](#guest_network_access) |
-| get_security_settings |   | Remote management, local HTTPS, DMZ, UPnP and its port mappings, port forwards, SPI firewall, ping from WAN/LAN and access control (Archer C5400X). Read only; counts, no client names or MACs. Fields of a page the firmware lacks are None | [SecuritySettings](#security_settings) |
+| get_security_settings |   | Remote management, local HTTPS, DMZ, UPnP and its port mappings, port forwards, SPI firewall, ping from WAN/LAN and access control (C6U / SG / AX72 / V1_11 / C5400X / C1200). Read only; counts, no client names or MACs. Fields of a page the firmware lacks are None. Port-forward counts accept a bare list and `data` / `list` envelopes; an unreadable table stays None. `SessionExpired` if the session ran out; other read failures besides a missing form are raised. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [SecuritySettings](#security_settings) |
 | get_homecare_status |   | HomeCare antivirus: its three protections, days protected and its database (Archer C5400X) | [HomeCareStatus](#homecare_status) |
 | get_blocked_threats |   | How many threats HomeCare blocked, by kind, and the newest one's time, kind and category; never the client, owner, site or attacker (Archer C5400X) | [BlockedThreats](#blocked_threats) |
 | get_ip_mac_binding |   | Whether IP & MAC Binding is on and how many ARP entries and bindings there are (Archer C5400X) | [IpMacBinding](#ip_mac_binding) |
@@ -599,7 +602,7 @@ A client under one mesh AP (`mesh_nclient_list` or Deco / Halo `client_list` ent
 | Field | Description | Type |
 | --- |---|---|
 | wan_ipv6_enabled | Is WAN IPv6 enabled | bool, None |
-| wan_ipv6_conn_status | WAN IPv6 connection status (e.g. Connected, Disabled) | str, None |
+| wan_ipv6_conn_status | WAN IPv6 connection status (e.g. Connected, Disabled). On C6U-family clients this is `None` when the `pppoev6` status read fails with `ClientError` | str, None |
 | wan_ipv6_conntype | WAN IPv6 connection type | str, None |
 | wan_ipv6_addr_type | WAN IPv6 address acquisition type (e.g. DHCPv6) | str, None |
 | wan_ipv6_addr | router WAN IPv6 address | str, None |
@@ -610,7 +613,7 @@ A client under one mesh AP (`mesh_nclient_list` or Deco / Halo `client_list` ent
 | ipv6_site_prefix_length | IPv6 site prefix length | str, None |
 
 Not all fields are filled by every client:
-- **c6u / SG / C5400X / C1200**: `wan_ipv6_enabled`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `wan_ipv6_conn_status`, `ipv6_site_prefix`
+- **c6u / SG / C5400X / C1200**: `wan_ipv6_enabled`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `wan_ipv6_conn_status`, `ipv6_site_prefix`. For `pppoev6`, `wan_ipv6_conn_status` is taken from the PPPoE form and is `None` if that read fails with `ClientError`. `ipv6_site_prefix` still comes from the dynamic form. The PPPoEv6 status read was verified on Archer AX23 v2.0.
 - **MR / EX / VR / MR200 / C50 / WR841 / C3200**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length` (EX `DEV2_ADT_WAN` exposes prefix length only; `ipv6_site_prefix` stays `None` on observed EX520v firmware)
 - **C80**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length`
 
@@ -900,11 +903,11 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 ### <a id="qos_settings">QoSSettings</a>
 | Field | Description | Type |
 | --- |---|---|
-| enabled | QoS is on | bool, None |
-| mode | QoS mode, e.g. `custom` | str, None |
-| bandwidth_mode | `auto` (from the last speed test) or manual | str, None |
-| download_bandwidth | Total download bandwidth, Mbit/s | float, None |
-| upload_bandwidth | Total upload bandwidth, Mbit/s | float, None |
+| enabled | QoS is on. `None` if the flag is missing or unreadable | bool, None |
+| mode | QoS mode, e.g. `custom` (C5400X / C1200). `None` on C6U / SG / AX72 / V1_11 | str, None |
+| bandwidth_mode | `auto` (from the last speed test) or manual (C5400X / C1200). `None` on C6U / SG / AX72 / V1_11 | str, None |
+| download_bandwidth | Total download bandwidth, Mbit/s. `None` if the value or unit is missing or unreadable | float, None |
+| upload_bandwidth | Total upload bandwidth, Mbit/s. `None` if the value or unit is missing or unreadable | float, None |
 
 ### <a id="security_settings">SecuritySettings</a>
 | Field | Description | Type |
@@ -1038,7 +1041,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Archer AX1800 v1.20
 - Archer AX20 (v1.0, v3.0)
 - Archer AX21 (v1.20, v3.0, v4.6)
-- Archer AX23 (v1.0, v1.2)
+- Archer AX23 (v1.0, v1.2, v2.0)
 - Archer AX3000 V1
 - Archer AX50 v1.0
 - Archer AX53 (v1.0, v2)

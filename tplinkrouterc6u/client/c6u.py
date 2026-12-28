@@ -1,3 +1,4 @@
+from collections import Counter
 from hashlib import md5
 from macaddress import EUI48
 from re import fullmatch, search
@@ -35,6 +36,8 @@ from tplinkrouterc6u.common.dataclass import (
     ParentalControlProfile,
     ParentalControlDevice,
     RouterPortStatus,
+    QoSSettings,
+    SecuritySettings,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
@@ -372,10 +375,19 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_access_control_enable = 'admin/access_control?form=enable'
         self._url_access_control_mode = 'admin/access_control?form=mode'
         self._url_access_control_black_list = 'admin/access_control?form=black_list'
+        self._url_qos = 'admin/smart_network?form=qos'
+        self._url_administration_remote = 'admin/administration?form=remote'
+        self._url_administration_https = 'admin/administration?form=https'
+        self._url_nat_dmz = 'admin/nat?form=dmz'
+        self._url_security_firewall = 'admin/security_settings?form=new_enable'
+        self._url_upnp_enable = 'admin/upnp?form=enable'
+        self._url_upnp_service = 'admin/upnp?form=service'
         # No ``operation`` in the URL: TplinkRouterJson keeps a URL value over the body one,
         # so a write sent to ``...&operation=read`` would silently become a read.
         self._url_device_isolation_enable = 'admin/iot_security?form=enable'
         self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
+        self._url_led = 'admin/ledgeneral?form=setting'
+        self._url_led_night_mode = 'admin/ledpm?form=setting'
         self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
         self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
@@ -967,6 +979,16 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         ipv6_status._wan_ipv6_conn_status = data.get('conn_status', '')
         ipv6_status._ipv6_site_prefix = get_ipv6(data.get('prefix', '::'))
 
+        # The dynamic form reports 'disconnected' while PPPoEv6 is the active WAN type.
+        if ipv6_status._wan_ipv6_conntype == 'pppoev6':
+            try:
+                data = self.request('admin/network?form=wan_ipv6_pppoe&operation=read', 'operation=read')
+                ipv6_status._wan_ipv6_conn_status = data.get('conn_status', '')
+            except SessionExpired:
+                raise
+            except ClientError:
+                ipv6_status._wan_ipv6_conn_status = ''
+
         return ipv6_status
 
     @staticmethod
@@ -1464,6 +1486,216 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
+
+    _QOS_UNIT_TO_MBIT = {'gbps': 1000.0, 'mbps': 1.0, 'kbps': 0.001}
+
+    def get_qos(self) -> QoSSettings:
+        """QoS on/off and the total up/download bandwidth it shares out, in Mbit/s.
+
+        Reads ``smart_network?form=qos`` (C6U / SG / AX72 / V1_11). Bandwidths are
+        converted from the form's own unit (``up_unit`` / ``down_unit``) to Mbit/s.
+        A missing or unknown unit, or an unparseable value, leaves that bandwidth
+        ``None``. This form has no QoS-mode fields, so ``mode`` and ``bandwidth_mode``
+        stay ``None``. Missing optional flags stay ``None``.
+        ``ClientError`` when the firmware has no QoS form or the reply is not a dict.
+        ``SessionExpired`` when the session ran out.
+        Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware.
+        C5400X / C1200 keep their own forms.
+        """
+        data = self._request_form(self._url_qos, 'read')
+        if not isinstance(data, dict):
+            raise ClientError(
+                '{} - QoS form returned an unreadable payload'.format(self.__class__.__name__))
+        return QoSSettings(
+            enabled=self._status_flag(data, 'enable', required=False),
+            download_bandwidth=self._qos_bandwidth(data.get('down_band'), data.get('down_unit')),
+            upload_bandwidth=self._qos_bandwidth(data.get('up_band'), data.get('up_unit')),
+        )
+
+    @classmethod
+    def _qos_bandwidth(cls, value, unit) -> float | None:
+        factor = cls._QOS_UNIT_TO_MBIT.get(str(unit).lower())
+        if factor is None:
+            return None
+        try:
+            return float(value) * factor
+        except (TypeError, ValueError):
+            return None
+
+    def led_status(self) -> bool | None:
+        """Whether the router LEDs are switched on; ``None`` when the flag is unreadable.
+
+        ``ClientError`` when the firmware has no LED form.
+        ``SessionExpired`` when the session ran out.
+        """
+        return self._status_flag(
+            self._request_form(self._url_led, 'read'), 'enable', required=False)
+
+    def set_led(self, enable: bool) -> None:
+        """Turn the router LEDs on or off, then re-read the setting.
+
+        Some firmwares answer a successful write with ``{"success": true}`` and no
+        ``data`` block. Encrypted SG raises ``ClientError`` for that plaintext
+        answer even with ``ignore_errors``, so the write answer is not trusted and
+        the flag is re-read. ``ClientError`` when the readback flag is missing or
+        unreadable, ``ClientException`` when a valid stored flag does not match,
+        ``SessionExpired`` when the session ran out on the write or the readback.
+        """
+        # Plain request() rejects a successful write with no data block. Encrypted SG
+        # raises ClientError for that plaintext answer even with ignore_errors.
+        # SessionExpired is a ClientError subclass and must not be swallowed: a later
+        # readback that already shows the new flag would otherwise report success.
+        try:
+            answer = self.request(
+                self._url_led,
+                urlencode({'operation': 'write', 'enable': 'on' if enable else 'off'}),
+                ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - LED write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+        stored = self._request_form(self._url_led, 'read')
+        if self._status_flag(stored, 'enable') != enable:
+            raise ClientException(
+                'Router accepted LED={} but did not store it'.format(enable))
+
+    def led_night_mode_status(self) -> bool | None:
+        """Whether the LED night schedule is on; ``None`` when the flag is unreadable.
+
+        ``ClientError`` when the firmware has no LED night-mode form.
+        ``SessionExpired`` when the session ran out.
+        """
+        return self._status_flag(
+            self._request_form(self._url_led_night_mode, 'read'), 'enable', required=False)
+
+    def _security_read(self, path: str, operation: str = 'read'):
+        """Read one security/settings form, or ``None`` when the firmware lacks it.
+
+        ``_request_form`` turns a missing or rejected form into ``ClientError``
+        (``no such callback`` and the same ``failed:`` envelope). Only that case
+        maps to ``None``. ``SessionExpired`` and other ``ClientError`` from
+        ``request()`` (decrypt failure, invalid JSON) propagate, so they are
+        never read as "feature absent".
+        """
+        try:
+            return self._request_form(path, operation)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            text = str(error)
+            if 'no such callback' in text.lower() or ' failed: ' in text:
+                return None
+            raise
+
+    def get_security_settings(self) -> SecuritySettings:
+        """Remote management, DMZ, UPnP, port forwards, SPI firewall and Access Control.
+
+        Read-only overview of the Security, NAT and Administration pages. Counts
+        only: no client names, MACs or the WAN address. A page the firmware lacks
+        leaves its own fields ``None`` instead of failing the whole call.
+        Verified on Archer AX23 v2.0 (``TplinkRouterSG``); C6U / AX72 / V1_11 were
+        not confirmed on hardware. ``SessionExpired`` when the session ran out.
+        Other ``ClientError`` values besides a missing form are raised.
+        """
+        remote = self._security_read(self._url_administration_remote)
+        https = self._security_read(self._url_administration_https)
+        dmz = self._security_read(self._url_nat_dmz)
+        firewall = self._security_read(self._url_security_firewall)
+        upnp = self._security_read(self._url_upnp_enable)
+        access_control = self._security_read(self._url_access_control_enable)
+        forwards = self._security_port_forwards(
+            self._security_read(self._url_ipv4_port_forwards, 'load'))
+        mappings = self._security_rows(self._security_read(self._url_upnp_service, 'load'))
+        mode = self._security_read(self._url_access_control_mode)
+
+        def flag(data, key):
+            return self._status_flag(data, key, required=False) if isinstance(data, dict) else None
+
+        settings = SecuritySettings(
+            remote_management=flag(remote, 'enable'),
+            local_https=flag(https, 'https_enable'),
+            dmz=flag(dmz, 'enable'),
+            upnp=flag(upnp, 'enable'),
+            spi_firewall=flag(firewall, 'enable'),
+            ping_from_wan=flag(firewall, 'wan_ping'),
+            ping_from_lan=flag(firewall, 'lan_ping'),
+            access_control=flag(access_control, 'enable'),
+        )
+        if isinstance(remote, dict):
+            settings.remote_management_any_address = {
+                'all': True, 'specified': False}.get(remote.get('managers'))
+            settings.remote_management_http_port = self._security_int(remote.get('http_port'))
+            settings.remote_management_https_port = self._security_int(remote.get('https_port'))
+        if settings.dmz:
+            settings.dmz_host = dmz.get('ipaddr') or None
+        if mappings is not None:
+            settings.upnp_mappings = len(mappings)
+            settings.upnp_mappings_by_protocol = dict(Counter(
+                str(row['protocol']).upper() for row in mappings
+                if isinstance(row, dict) and row.get('protocol')))
+        if forwards is not None:
+            settings.port_forwards = len(forwards)
+            settings.port_forwards_enabled = sum(
+                1 for row in forwards
+                if isinstance(row, dict) and self._status_flag(row, 'enable', required=False))
+        if isinstance(mode, dict):
+            value = mode.get('access_mode')
+            if isinstance(value, str):
+                # Same case-insensitive white/black mapping as get_access_control().
+                settings.access_control_mode = {
+                    'black': 'blacklist', 'white': 'whitelist'}.get(value.lower())
+        if settings.access_control_mode == 'blacklist':
+            blocked = self._security_rows(
+                self._security_read(self._url_access_control_black_list, 'load'))
+            settings.access_control_blocked = None if blocked is None else len(blocked)
+        return settings
+
+    @classmethod
+    def _security_port_forwards(cls, data) -> list | None:
+        """Port-forward rows, or ``None`` when the load is missing or unreadable.
+
+        ``get_ipv4_port_forwards()`` already accepts a bare list and the
+        ``data`` / ``list`` envelopes. An unknown object must stay ``None``
+        here: counting it as zero would hide rules that ``get_ipv4_port_forwards``
+        still returns.
+        """
+        if data is None:
+            return None
+        try:
+            return cls._as_port_forward_list(data)
+        except ClientError:
+            return None
+
+    @staticmethod
+    def _security_rows(data) -> list | None:
+        """A bare list, a ``{"list": [...]}`` envelope, or ``{}`` as empty.
+
+        ``None`` when the read failed or the object is not a known table, so an
+        unreadable UPnP or blacklist answer is not counted as zero rows.
+        """
+        if data is None:
+            return None
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            if not data:
+                return []
+            value = data.get('list')
+            return value if isinstance(value, list) else None
+        return None
+
+    @staticmethod
+    def _security_int(value) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
     def _load_parental_profile_rows(self) -> list:
         # These forms answer with the success envelope, so a plain request() is enough.

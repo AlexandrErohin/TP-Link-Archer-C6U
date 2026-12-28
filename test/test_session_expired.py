@@ -505,3 +505,97 @@ def test_mesh_first_probe_does_not_latch_on_real_session_expired():
         assert client.get_mesh_nodes() == []
         assert client._easymesh is True
         assert post.call_count == 2
+
+
+def _led_read(enable):
+    return {'success': True, 'data': {'enable': enable, 'time_set': 'yes', 'ledst_support': 'yes'}}
+
+
+def _luci_send(router_class, answers):
+    """Client whose real request() gets ``answers`` in turn (encrypted when the answer has data)."""
+    client = _logged(router_class('http://router.invalid', 'unused'))
+    if router_class is TplinkRouter:
+        responses = []
+        decrypted = []
+        for answer in answers:
+            if 'data' in answer:
+                responses.append(_json_response({'data': 'encrypted'}))
+                decrypted.append(json.dumps(answer))
+            else:
+                responses.append(_json_response(answer))
+        decrypt = patch.object(client._encryption, 'aes_decrypt', side_effect=decrypted)
+    else:
+        responses = [_json_response(answer) for answer in answers]
+        decrypt = nullcontext()
+    return client, responses, decrypt
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_led_write_accepts_success_without_data(router_class):
+    # Some LuCI firmwares answer a successful write with {"success": true} and no data block.
+    client, responses, decrypt = _luci_send(router_class, [{'success': True}, _led_read('off')])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        client.set_led(False)
+    assert post.call_count == 2
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_led_write_session_expired_on_readback(router_class):
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _luci_send(router_class, [{'success': True}, timeout])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses), \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_led(False)
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_led_write_timeout_is_not_hidden_by_matching_readback(router_class):
+    # The write uses ignore_errors=True. A timeout there must raise SessionExpired
+    # even if a later LED read would already show the requested flag.
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _luci_send(router_class, [timeout, _led_read('off')])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_led(False)
+        assert post.call_count == 1
+
+
+def _sg_led_client(decrypted):
+    client = _logged(TplinkRouterSG('http://router.invalid', 'unused'))
+    client._aes_encrypt = Mock(return_value='encrypted')
+    client._build_request_signature = Mock(return_value='signature')
+    client._aes_decrypt = Mock(side_effect=[json.dumps(item) for item in decrypted])
+    return client
+
+
+def test_sg_led_write_without_data_block_uses_readback():
+    # sg.request() raises ClientError for a plaintext answer even with ignore_errors.
+    client = _sg_led_client([_led_read('off')])
+    responses = [_json_response({'success': True}), _json_response({'data': 'encrypted'})]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        client.set_led(False)
+    assert post.call_count == 2
+
+
+def test_sg_led_write_session_expired_on_readback():
+    client = _sg_led_client([])
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    responses = [_json_response({'success': True}), _json_response(timeout)]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses):
+        with pytest.raises(SessionExpired):
+            client.set_led(False)
+
+
+def test_sg_led_write_timeout_is_not_hidden_by_matching_readback():
+    # Encrypted SG answers a timeout in plaintext. The write uses ignore_errors=True,
+    # so that timeout must raise SessionExpired before a matching readback can succeed.
+    client = _sg_led_client([_led_read('off')])
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    responses = [_json_response(timeout), _json_response({'data': 'encrypted'})]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        with pytest.raises(SessionExpired):
+            client.set_led(False)
+        assert post.call_count == 1
