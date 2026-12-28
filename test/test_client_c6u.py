@@ -29,6 +29,7 @@ from tplinkrouterc6u import (
     ParentalControlProfile,
     ParentalControlDevice,
     RouterPortStatus,
+    SecuritySettings,
 )
 from tplinkrouterc6u.common.exception import ClientError, SessionExpired
 
@@ -2488,6 +2489,99 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException) as ctx:
             client.set_device_isolation(True)
         self.assertIn('did not store', str(ctx.exception))
+
+    # Replies captured from Archer AX23 v2.0 (firmware 1.1.2 Build 20250814).
+    SEC_REPLIES = {
+        'admin/administration?form=remote': {
+            'enable': 'off', 'managers': 'all', 'http_port': '80', 'https_port': '443'},
+        'admin/administration?form=https': {'https_enable': 'off'},
+        'admin/nat?form=dmz': {'enable': 'off', 'ipaddr': ''},
+        'admin/security_settings?form=new_enable': {
+            'enable': 'on', 'lan_ping': 'on', 'wan_ping': 'off'},
+        'admin/upnp?form=enable': {'enable': 'off'},
+        'admin/upnp?form=service': {},
+        'admin/access_control?form=enable': {'enable': 'off'},
+        'admin/access_control?form=mode': {'access_mode': 'black'},
+        'admin/nat?form=vs': [
+            {'name': 'a', 'protocol': 'TCP', 'enable': 'off'},
+            {'name': 'b', 'protocol': 'TCP', 'enable': 'off'}],
+        'admin/access_control?form=black_list': [{'mac': '02-00-00-00-00-09'}],
+    }
+
+    def _security_router(self, overrides=None, errors=None):
+        replies = {**self.SEC_REPLIES, **(overrides or {})}
+        err = errors or {}
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                base = path.split('&')[0]
+                if base in err:
+                    raise err[base]
+                return replies[base]
+
+        return TPLinkRouterTest('', '')
+
+    def test_get_security_settings(self) -> None:
+        settings = self._security_router().get_security_settings()
+        self.assertIsInstance(settings, SecuritySettings)
+        self.assertFalse(settings.remote_management)
+        self.assertTrue(settings.remote_management_any_address)
+        self.assertEqual(settings.remote_management_http_port, 80)
+        self.assertEqual(settings.remote_management_https_port, 443)
+        self.assertFalse(settings.local_https)
+        self.assertFalse(settings.dmz)
+        self.assertIsNone(settings.dmz_host)
+        self.assertFalse(settings.upnp)
+        self.assertEqual(settings.upnp_mappings, 0)
+        self.assertEqual(settings.upnp_mappings_by_protocol, {})
+        self.assertEqual(settings.port_forwards, 2)
+        self.assertEqual(settings.port_forwards_enabled, 0)
+        self.assertTrue(settings.spi_firewall)
+        self.assertFalse(settings.ping_from_wan)
+        self.assertTrue(settings.ping_from_lan)
+        self.assertFalse(settings.access_control)
+        self.assertEqual(settings.access_control_mode, 'blacklist')
+        self.assertEqual(settings.access_control_blocked, 1)
+
+    def test_get_security_settings_dmz_host(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/nat?form=dmz': {'enable': 'on', 'ipaddr': '192.168.0.50'}}).get_security_settings()
+        self.assertTrue(settings.dmz)
+        self.assertEqual(settings.dmz_host, '192.168.0.50')
+
+    def test_get_security_settings_upnp_mappings(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/upnp?form=enable': {'enable': 'on'},
+            'admin/upnp?form=service': [
+                {'protocol': 'TCP'}, {'protocol': 'tcp'}, {'protocol': 'UDP'}, {}]}).get_security_settings()
+        self.assertTrue(settings.upnp)
+        self.assertEqual(settings.upnp_mappings, 4)
+        self.assertEqual(settings.upnp_mappings_by_protocol, {'TCP': 2, 'UDP': 1})
+
+    def test_get_security_settings_whitelist_skips_blacklist_count(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/access_control?form=mode': {'access_mode': 'white'}}).get_security_settings()
+        self.assertEqual(settings.access_control_mode, 'whitelist')
+        self.assertIsNone(settings.access_control_blocked)
+
+    def test_get_security_settings_missing_form_is_none(self) -> None:
+        # A firmware without the DMZ and UPnP forms: only those fields stay None.
+        settings = self._security_router(errors={
+            'admin/nat?form=dmz': ClientError('no such callback'),
+            'admin/upnp?form=enable': ClientError('no such callback'),
+            'admin/upnp?form=service': ClientError('no such callback'),
+        }).get_security_settings()
+        self.assertIsNone(settings.dmz)
+        self.assertIsNone(settings.upnp)
+        self.assertIsNone(settings.upnp_mappings)
+        self.assertTrue(settings.spi_firewall)
+
+    def test_get_security_settings_session_expired_propagates(self) -> None:
+        router = self._security_router(errors={
+            'admin/administration?form=remote': SessionExpired('session expired')})
+        with self.assertRaises(SessionExpired):
+            router.get_security_settings()
 
     LED_PATH = 'admin/ledgeneral?form=setting'
     LED_NIGHT_PATH = 'admin/ledpm?form=setting'

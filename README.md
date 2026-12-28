@@ -274,7 +274,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | remove_wifi_off_period |   | Remove the first off period, keeping the others (Archer C5400X) |   |
 | wps_status |   | Is WPS on (Archer C5400X) | bool, None |
 | guest_network_access |   | Whether guests may access each other and the local network (Archer C5400X) | [GuestNetworkAccess](#guest_network_access) |
-| get_security_settings |   | Remote management, local HTTPS, DMZ, UPnP and its port mappings, port forwards, SPI firewall, ping from WAN/LAN and access control (Archer C5400X). Read only; counts, no client names or MACs. Fields of a page the firmware lacks are None | [SecuritySettings](#security_settings) |
+| get_security_settings |   | Remote management, local HTTPS, DMZ, UPnP and its port mappings, port forwards, SPI firewall, ping from WAN/LAN and access control (C6U / SG / AX72 / V1_11 / C5400X). Read only; counts, no client names or MACs. Fields of a page the firmware lacks are None | [SecuritySettings](#security_settings) |
 | get_homecare_status |   | HomeCare antivirus: its three protections, days protected and its database (Archer C5400X) | [HomeCareStatus](#homecare_status) |
 | get_blocked_threats |   | How many threats HomeCare blocked, by kind, and the newest one's time, kind and category; never the client, owner, site or attacker (Archer C5400X) | [BlockedThreats](#blocked_threats) |
 | get_ip_mac_binding |   | Whether IP & MAC Binding is on and how many ARP entries and bindings there are (Archer C5400X) | [IpMacBinding](#ip_mac_binding) |
