@@ -1079,6 +1079,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Archer C6U v1.0
 - Archer C7 (v4.0, v5.0)
 - Archer C80 (1.0, 2.20)
+- Archer GE650 v1.0 (firmware 1.3.0 Build 20260331 Rel. 26942(5553))
 - Archer GE800 v1.0
 - Archer GX90 v1.0
 - Archer MR200 (v2, v5, v5.3, v6.0)
