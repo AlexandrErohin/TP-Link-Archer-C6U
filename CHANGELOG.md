@@ -1,5 +1,11 @@
 # Changelog
 
+## [UNRELEASED]
+
+### Added
+
+- **EX:** `get_dsl_status()` reads the verified `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL` objects, selects the VDSL PTM channel by encapsulation, and maps line-level rates, SNR margin, attenuation, modulation and annex into `DSLStatus`. Empty objects remain unavailable and explicit line states are preserved. The existing `DSLStatus.uptime` field is not populated by this EX mapping; CRC, FEC and errored-second fields are not added.
+
 ## [5.49.0] - 2026-12-28
 
 ### Added
