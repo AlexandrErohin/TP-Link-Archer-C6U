@@ -597,7 +597,10 @@ class TPLinkEXClient(TPLinkMRClientBase):
         line_records = self._to_list(line_values[0] if line_values else None)
         line = next((item for item in line_records if isinstance(item, dict)), None)
         if line is None:
-            return dsl_status
+            # Some EX firmware exposes DSL only through the inherited WAN object.
+            # req_act has already completed successfully here; transport and API
+            # failures above are deliberately not converted into a fallback.
+            return TPLinkMRClientBase.get_dsl_status(self)
 
         channel_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_CHANNEL')])[1]
         channel_records = self._to_list(channel_values[0] if channel_values else None)

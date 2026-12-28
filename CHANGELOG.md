@@ -4,7 +4,7 @@
 
 ### Added
 
-- **EX:** `get_dsl_status()` reads the verified `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL` objects, selects the VDSL PTM channel by encapsulation, and maps line-level rates, SNR margin, attenuation, modulation and annex into `DSLStatus`. Empty objects remain unavailable and explicit line states are preserved. The existing `DSLStatus.uptime` field is not populated by this EX mapping; CRC, FEC and errored-second fields are not added. ([#324](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/324)).
+- **EX:** `get_dsl_status()` reads the verified `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL` objects, selects the VDSL PTM channel by encapsulation, and maps line-level rates, SNR margin, attenuation, modulation and annex into `DSLStatus`. If the DEV2 line read succeeds without a usable record, the inherited `WAN_DSL_INTF_CFG` reader is tried for legacy EX firmware; explicit line states are preserved. The existing `DSLStatus.uptime` field is not populated by this EX mapping; CRC, FEC and errored-second fields are not added. ([#324](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/324)).
 - Added Archer GE650 v1.0 (firmware 1.3.0 Build 20260331 Rel. 26942(5553)) to supported list.
 
 ## [5.49.0] - 2026-12-28
