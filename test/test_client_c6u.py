@@ -4341,6 +4341,66 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(parsed.get('server_key'), '')
         self.assertNotIn('None', client.captured_data)
 
+    def test_set_vpn_client_device_falls_back_to_old_new_envelope(self) -> None:
+        device_list = [
+            {
+                'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other',
+                'access': 'on', 'server_des': 'VPN A', 'server_key': 'key-a',
+            },
+        ]
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            writes = None
+
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                if 'admin/vpn?form=vpn_user_list' in path and 'operation=update' not in data:
+                    return device_list
+                self.writes = (self.writes or []) + [data]
+                if 'old=' not in data:
+                    raise ClientError('flat vpn_user_list update rejected')
+                return {}
+
+        client = TPLinkRouterTest('', '')
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+
+        self.assertEqual(len(client.writes), 2)
+        flat = dict(parse_qsl(client.writes[0], keep_blank_values=True))
+        self.assertEqual(flat.get('access'), 'off')
+        self.assertNotIn('new', flat)
+        envelope = dict(parse_qsl(client.writes[1], keep_blank_values=True))
+        self.assertEqual(envelope.get('operation'), 'update')
+        self.assertEqual(envelope.get('key'), 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(loads(envelope['new'])['access'], 'off')
+        self.assertEqual(loads(envelope['old'])['access'], 'on')
+        self.assertEqual(client._vpn_client_device_format, 'envelope')
+
+        client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', True)
+        self.assertEqual(len(client.writes), 3)
+        self.assertIn('old=', client.writes[2])
+        self.assertNotIn('client_type=', client.writes[2])
+
+    def test_set_vpn_client_device_session_expired_does_not_retry_envelope(self) -> None:
+        device_list = [
+            {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other', 'access': 'on'},
+        ]
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            writes = 0
+
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                if 'admin/vpn?form=vpn_user_list' in path and 'operation=update' not in data:
+                    return device_list
+                self.writes += 1
+                raise SessionExpired('expired')
+
+        client = TPLinkRouterTest('', '')
+        with self.assertRaises(SessionExpired):
+            client.set_vpn_client_device('AA-BB-CC-DD-EE-FF', False)
+        self.assertEqual(client.writes, 1)
+        self.assertIsNone(client._vpn_client_device_format)
+
     def test_set_vpn_client_device_not_found_raises(self) -> None:
         device_list = [
             {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'DeviceA', 'client_type': 'other', 'access': 'on'},

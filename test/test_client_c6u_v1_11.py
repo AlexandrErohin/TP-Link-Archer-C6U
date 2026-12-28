@@ -1,10 +1,12 @@
-from unittest import main
+from unittest import main, TestCase
 from unittest.mock import patch, Mock
+from json import loads
 try:
     from .test_client_c6u import TestTPLinkClient
 except ImportError:
     from test_client_c6u import TestTPLinkClient
-from tplinkrouterc6u import TplinkRouterV1_11, ClientException
+from tplinkrouterc6u import TplinkRouter, TplinkRouterV1_11, ClientException
+from tplinkrouterc6u.common.exception import ClientError, SessionExpired
 
 
 class TestTPLinkClientV1_11(TestTPLinkClient):
@@ -162,6 +164,144 @@ class TestTPLinkClientV1_11(TestTPLinkClient):
         self.assertIn('remainTime=2', message)
         self.assertNotIn('unknown error', message)
         self.assertFalse(client._logged)
+
+
+_LUA_VPN_ERROR = (
+    'Failed to execute call dispatcher target for entry \'/admin/vpn\'.\n'
+    'The called action terminated with an exception:\n'
+    'bad argument #1 to \'find\' (string expected, got nil)'
+)
+
+
+def _logged_v1_11() -> TplinkRouterV1_11:
+    client = TplinkRouterV1_11('http://192.168.0.1', 'password')
+    client._logged = True
+    client._stok = 'stok'
+    client._sysauth = 'sysauth'
+    return client
+
+
+def _json_ok(data):
+    response = Mock()
+    response.json.return_value = {'success': True, 'data': data}
+    response.text = ''
+    return response
+
+
+def _lua_error():
+    response = Mock()
+    response.json.side_effect = ValueError('Expecting value: line 1 column 1 (char 0)')
+    response.text = _LUA_VPN_ERROR
+    return response
+
+
+class TestV1_11VpnClientTransport(TestCase):
+    def _vpn_form_answers(self):
+        return {
+            'admin/vpn?form=enable': {'enable': 'on', 'type': '3', 'ipsec': '1'},
+            'admin/vpn?form=server': [
+                {'key': 'key-aaa', 'type': 'openvpn', 'enable': 'on', 'des': 'Nord', 'status': 'connected'},
+            ],
+            'admin/vpn?form=vpn_user_list': [
+                {'mac': 'AA:BB:CC:DD:EE:FF', 'name': 'Phone', 'client_type': 'phone', 'access': 'off'},
+            ],
+        }
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_status_retries_form_body_after_json_lua_error(self, mock_post: Mock) -> None:
+        answers = self._vpn_form_answers()
+
+        def fake_post(url, data=None, headers=None, **_kwargs):
+            form = next(name for name in answers if name in url)
+            if (headers or {}).get('Content-Type') == 'application/json':
+                return _lua_error()
+            self.assertEqual((headers or {}).get('Content-Type'), 'application/x-www-form-urlencoded')
+            self.assertIsInstance(data, str)
+            self.assertIn('operation=', data)
+            self.assertNotIn('operation=', url.split('?', 1)[-1])
+            return _json_ok(answers[form])
+
+        mock_post.side_effect = fake_post
+        client = _logged_v1_11()
+        status = client.get_vpn_client_status()
+
+        self.assertTrue(status.enabled)
+        self.assertEqual(status.servers[0].id, 'key-aaa')
+        self.assertEqual(status.devices[0].name, 'Phone')
+        self.assertFalse(client._vpn_client_json)
+        # The first form pays one JSON miss; later VPN forms stay on the form body.
+        self.assertEqual(mock_post.call_count, 4)
+        self.assertEqual(mock_post.call_args_list[0].kwargs['headers']['Content-Type'], 'application/json')
+        for call in mock_post.call_args_list[1:]:
+            self.assertEqual(call.kwargs['headers']['Content-Type'], 'application/x-www-form-urlencoded')
+
+        mock_post.reset_mock()
+        client.get_vpn_client_status()
+        self.assertEqual(mock_post.call_count, 3)
+        for call in mock_post.call_args_list:
+            self.assertEqual(call.kwargs['headers']['Content-Type'], 'application/x-www-form-urlencoded')
+            self.assertIsInstance(call.kwargs['data'], str)
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_json_success_stays_on_json(self, mock_post: Mock) -> None:
+        answers = self._vpn_form_answers()
+
+        def fake_post(url, data=None, headers=None, **_kwargs):
+            self.assertEqual((headers or {}).get('Content-Type'), 'application/json')
+            form = next(name for name in answers if name in url)
+            return _json_ok(answers[form])
+
+        mock_post.side_effect = fake_post
+        client = _logged_v1_11()
+        client.get_vpn_client_status()
+        self.assertTrue(client._vpn_client_json)
+        self.assertEqual(mock_post.call_count, 3)
+
+        mock_post.side_effect = lambda *args, **kwargs: _lua_error()
+        with self.assertRaises(ClientError):
+            client.get_vpn_client_status()
+        self.assertEqual(mock_post.call_count, 4)
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_vpn_client_session_expired_does_not_retry_form_body(self, mock_post: Mock) -> None:
+        expired = Mock()
+        expired.json.return_value = {'success': False, 'errorcode': 'timeout'}
+        expired.text = ''
+        mock_post.return_value = expired
+        client = _logged_v1_11()
+
+        with self.assertRaises(SessionExpired):
+            client.get_vpn_client_status()
+
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertIsNone(client._vpn_client_json)
+        self.assertEqual(mock_post.call_args.kwargs['headers']['Content-Type'], 'application/json')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_non_vpn_request_stays_json_after_form_latch(self, mock_post: Mock) -> None:
+        client = _logged_v1_11()
+        client._vpn_client_json = False
+        mock_post.return_value = _json_ok({'model': 'Archer AX73'})
+
+        client.request('admin/firmware?form=upgrade', 'operation=read')
+
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(mock_post.call_args.kwargs['headers']['Content-Type'], 'application/json')
+        self.assertEqual(loads(mock_post.call_args.kwargs['data'])['operation'], 'read')
+
+    @patch('tplinkrouterc6u.client.c6u.post')
+    def test_classic_json_client_does_not_retry_vpn_as_form(self, mock_post: Mock) -> None:
+        mock_post.return_value = _lua_error()
+        client = TplinkRouter('http://192.168.0.1', 'password')
+        client._logged = True
+        client._stok = 'stok'
+        client._sysauth = 'sysauth'
+        with patch.object(client, '_prepare_data', return_value={'sign': 's', 'data': 'e'}):
+            with self.assertRaises(ClientError):
+                client.request('admin/vpn?form=enable', 'operation=read')
+
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(mock_post.call_args.kwargs['headers']['Content-Type'], 'application/json')
 
 
 if __name__ == '__main__':

@@ -351,6 +351,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         # None until the first probe, then True for supported or False to skip.
         self._easymesh: bool | None = None
         self._onemesh: bool | None = None
+        # None until a vpn_user_list write succeeds, then 'flat' or 'envelope'.
+        # BE550 accepts the flat fields; some firmwares still want the LuCI old/new envelope.
+        self._vpn_client_device_format: str | None = None
         self._perf_status = True
         self._url_firmware = 'admin/firmware?form=upgrade&operation=read'
         self._url_ipv4_reservations = 'admin/dhcps?form=reservation&operation=load'
@@ -2170,20 +2173,51 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             None)
         if target is None:
             raise ClientException('Device not found in VPN whitelist: {}'.format(mac))
-        # The vpn_user_list update expects flat fields (as sent by the web UI),
-        # not the old/new JSON envelope used by other LuCI forms.
+        desired = 'on' if enable else 'off'
+        # Try the known format only. Until one write succeeds, send the flat fields
+        # first: BE550 rejects the old/new envelope, while AX73 V2 rejects the flat write.
+        formats = (self._vpn_client_device_format,) if self._vpn_client_device_format else (
+            'flat', 'envelope')
+        last_error = None
+        for fmt in formats:
+            payload = (self._vpn_client_device_flat_payload(target, desired)
+                       if fmt == 'flat' else self._vpn_client_device_envelope_payload(target, desired))
+            try:
+                self.request(self._url_vpn_client_user_list, payload)
+            except SessionExpired:
+                raise
+            except ClientError as error:
+                last_error = error
+                continue
+            self._vpn_client_device_format = fmt
+            return
+        raise last_error
+
+    @staticmethod
+    def _vpn_client_device_flat_payload(target: dict, access: str) -> str:
         # urlencode turns a firmware null into the literal "None".
-        payload = urlencode({
+        return urlencode({
             'operation': 'update',
             'key': target['mac'],
             'name': '' if target.get('name') is None else target.get('name'),
             'mac': target['mac'],
-            'access': 'on' if enable else 'off',
+            'access': access,
             'client_type': '' if target.get('client_type') is None else target.get('client_type'),
             'server_des': '' if target.get('server_des') is None else target.get('server_des'),
             'server_key': '' if target.get('server_key') is None else target.get('server_key'),
         })
-        self.request(self._url_vpn_client_user_list, payload)
+
+    @staticmethod
+    def _vpn_client_device_envelope_payload(target: dict, access: str) -> str:
+        old = dict(target)
+        new = dict(target)
+        new['access'] = access
+        return urlencode({
+            'operation': 'update',
+            'key': target['mac'],
+            'new': dumps(new),
+            'old': dumps(old),
+        })
 
     def set_ipv4_dhcps(self, enable: bool) -> None:
         """Turn the LAN IPv4 DHCP server on or off.
@@ -2337,6 +2371,45 @@ class TplinkRouterV1_11(TplinkRouterJson):
         super().__init__(host, password, username, logger, verify_ssl, timeout)
         self._pwdNN = ''
         self._pwdEE = ''
+        # None until a VPN client form answers, then True for JSON or False for a form body.
+        # AX73 V2 firmware 1.3.1 rejects the JSON transport on admin/vpn client forms.
+        self._vpn_client_json: bool | None = None
+
+    def request(self, path: str, data: str, ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+        if not self._is_vpn_client_form(path):
+            return super().request(path, data, ignore_response, ignore_errors)
+        if self._vpn_client_json is False:
+            return self._request_vpn_form_body(path, data, ignore_response, ignore_errors)
+        try:
+            result = super().request(path, data, ignore_response, ignore_errors)
+        except SessionExpired:
+            raise
+        except ClientError:
+            # After JSON has worked once, a later failure is retried by the caller.
+            if self._vpn_client_json is True:
+                raise
+            result = self._request_vpn_form_body(path, data, ignore_response, ignore_errors)
+            self._vpn_client_json = False
+            return result
+        self._vpn_client_json = True
+        return result
+
+    def _request_vpn_form_body(self, path: str, data: str, ignore_response: bool = False,
+                               ignore_errors: bool = False) -> dict | None:
+        headers = self._headers_request
+        # Copy so the JSON Content-Type on this client is unchanged after the form call.
+        self._headers_request = {**headers, 'Content-Type': 'application/x-www-form-urlencoded'}
+        try:
+            # Skip the JSON rewrite: this firmware wants operation in the form body.
+            return TplinkBaseRouter.request(self, path, data, ignore_response, ignore_errors)
+        finally:
+            self._headers_request = headers
+
+    @staticmethod
+    def _is_vpn_client_form(path: str) -> bool:
+        return (path.startswith('admin/vpn?form=enable')
+                or path.startswith('admin/vpn?form=server')
+                or path.startswith('admin/vpn?form=vpn_user_list'))
 
     def supports(self) -> bool:
         """Check if this client can handle the router (new firmware with RSA-only auth)."""

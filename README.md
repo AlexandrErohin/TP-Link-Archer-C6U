@@ -288,10 +288,10 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | logout |   | logout after all is done |
 | get_vpn_status |   | Gets VPN info for OpenVPN and PPTPVPN and connected clients amount. On C6U / SG family, server `enabled` uses the shared status-flag parser; missing/unknown flags raise `ClientError`. Client lists accept bare arrays and `{"list": [...]}` | [VPNStatus](#vpn_status) |
 | set_vpn | vpn: [VPN](#vpn), enable: bool | Turn on/off VPN |   |
-| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError` | [VpnClientStatus](#vpn_client_status) |
-| set_vpn_client | enable: bool | Turn VPN client on or off |   |
-| set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled |   |
-| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. On C6U / SG family the write uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope |   |
+| get_vpn_client_status |   | Gets VPN client status including enabled state, configured servers, and whitelisted devices. Accepts bare lists and `{"list": [...]}`; incomplete required fields or row shape raise `ClientError`. On `TplinkRouterV1_11`, a JSON failure on the VPN client forms is retried as a form-urlencoded body; Archer AX73 V2.0 firmware 1.3.1 needs that form body. `SessionExpired` is raised | [VpnClientStatus](#vpn_client_status) |
+| set_vpn_client | enable: bool | Turn VPN client on or off. `TplinkRouterV1_11` uses the same JSON-then-form VPN transport as `get_vpn_client_status()` |   |
+| set_vpn_client_server | server_id: str, enable: bool | Toggle a VPN server on or off; the router handles deactivating all others when one is enabled. `TplinkRouterV1_11` uses the same JSON-then-form VPN transport as `get_vpn_client_status()` |   |
+| set_vpn_client_device | mac: str, enable: bool | Enable or disable VPN client access for a device by MAC address. The write first uses the web UI flat `vpn_user_list` fields; Archer BE550 v1.0 rejected the previous `old`/`new` envelope. If that flat write fails, the client retries the `old`/`new` envelope used by Archer AX73 V2.0. `TplinkRouterV1_11` uses the same JSON-then-form VPN transport as `get_vpn_client_status()` |   |
 | send_sms | phone_number: str, message: str | Send sms for LTE routers |   |
 | send_ussd | command: str | Send USSD command for LTE routers | str |
 | get_sms | | Get SMS messages for LTE routers. EX reads every inbox page after selecting page 1; MR returns the first page | [[SMS]](#sms) |
