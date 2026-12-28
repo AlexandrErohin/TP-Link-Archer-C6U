@@ -448,6 +448,81 @@ class TestTPLinkEXClient(TestCase):
         client.get_status()
         self.assertFalse(any(r and ('DEV2_ADT_WIFI_CLIENT' in r or 'DEV2_WIFI_APDEV' in r) for r in requested))
 
+    def _hx510_page_gated_client(self, state: dict):
+        """HX510 0.19.0: DEV2_ADT_WIFI_CLIENT answers only after main/wirelessStat.htm was opened."""
+        host_entry, wifi, assoc, eth = (self.HX510_HOST_ENTRY, self.HX510_WIFI_CLIENT,
+                                        self.HX510_ASSOC, self.HX510_ETH)
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET':
+                    state.setdefault('pages', []).append(url)
+                    if url.endswith('wirelessStat.htm'):
+                        state['open'] = True
+                    return 200, ''
+                if not data_str:
+                    raise ClientException()
+                if '"DEV2_ADT_WIFI_CLIENT"' in data_str:
+                    if state.get('open') and not state.get('degraded'):
+                        return 200, wifi
+                    return 200, '{"success":true, "errorcode":0}'
+                if '"DEV2_WIFI_APDEV_ASSOCDEV"' in data_str:
+                    return 200, assoc
+                if '"DEV2_WIFI_APDEV_ETHASSOCDEV"' in data_str:
+                    return 200, eth
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.4.1",'
+                                 '"stack":"1,0,0,0,0,0"}],"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, host_entry
+                return 200, '{"success":true, "errorcode":0}'
+
+        return TPLinkEXClientTest('', '')
+
+    def test_get_status_wifi_stats_need_wireless_stat_page(self) -> None:
+        state = {}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+
+        wifi = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(wifi.signal, -53)
+        self.assertEqual(wifi.packets_sent, 100)
+        self.assertEqual(wifi.packets_received, 200)
+        # rates still come from the association table
+        self.assertEqual(wifi.tx_rate, 866000)
+        self.assertTrue(client._client_wifi_stats_support)
+        self.assertTrue(any(u.endswith('main/wirelessStat.htm') for u in state['pages']))
+
+    def test_get_status_wifi_stats_page_retry_not_latched_after_it_worked(self) -> None:
+        state = {}
+        client = self._hx510_page_gated_client(state)
+        client.get_status()
+
+        state['open'] = False
+        state['degraded'] = True
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+
+        state['degraded'] = False
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+    def test_get_status_wifi_stats_page_never_helps_latches_off(self) -> None:
+        state = {'degraded': True}
+        client = self._hx510_page_gated_client(state)
+
+        client.get_status()
+        self.assertFalse(client._client_wifi_stats_support)
+        state['pages'].clear()
+        client.get_status()
+        self.assertFalse(any(u.endswith('wirelessStat.htm') for u in state['pages']))
+
     def test_seconds_since_accepts_zulu_and_rejects_garbage(self) -> None:
         self.assertGreater(TPLinkEXClient._seconds_since('2020-01-01T00:00:00Z'), 100_000_000)
         self.assertIsNone(TPLinkEXClient._seconds_since('not-a-date'))
