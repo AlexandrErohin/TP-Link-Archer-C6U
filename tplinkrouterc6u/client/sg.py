@@ -21,6 +21,7 @@ from re import search
 from hashlib import sha256
 from base64 import b64encode, b64decode
 from random import randint
+from secrets import token_urlsafe
 from logging import Logger
 from urllib.parse import quote, parse_qsl, urlencode
 
@@ -74,6 +75,7 @@ class TplinkRouterSG(TplinkBaseRouter):
         # GDPR firmwares over HTTPS reject sign/data and expect a plain form
         # body. Latched for the life of this client after one such rejection.
         self._plain_body = False
+        self._json_reservations = False
 
     def supports(self) -> bool:
         """Check if this router uses the SG encryption scheme.
@@ -473,6 +475,21 @@ class TplinkRouterSG(TplinkBaseRouter):
         operation = self._operation_from_request(path, data)
         is_write = bool(operation) and operation not in _READ_OPERATIONS
 
+        return self._request_encrypted(path, data, 'form' if is_write else 'query', ignore_response, ignore_errors)
+
+    def _request_json(self, path: str, payload: dict) -> dict | None:
+        """Send ``payload`` as JSON inside a JSON envelope.
+
+        The BE550 v2.0 web UI does this for the endpoints it calls with a ``/v2`` prefix. The
+        prefix only selects the encoding and is removed before sending, so it is not part of ``path``.
+        """
+        if self._logged is False:
+            raise Exception('Not authorised')
+        return self._request_encrypted(path, json.dumps(payload, separators=(',', ':')), 'json')
+
+    def _request_encrypted(self, path: str, data: str, encoding: str,
+                           ignore_response: bool = False,
+                           ignore_errors: bool = False) -> dict | None:
         encrypted_data = self._aes_encrypt(data)
 
         # HMAC is keyed from SHA256 of the ciphertext, not the login password hash.
@@ -483,7 +500,10 @@ class TplinkRouterSG(TplinkBaseRouter):
         url = '{}/cgi-bin/luci/;stok={}/{}'.format(self.host, self._stok, path)
 
         hdrs = self._headers_request.copy()
-        if is_write:
+        if encoding == 'json':
+            body = json.dumps({'sign': sign, 'data': encrypted_data})
+            hdrs['Content-Type'] = 'application/json'
+        elif encoding == 'form':
             body = {'sign': sign, 'data': encrypted_data}
             hdrs['Content-Type'] = 'application/x-www-form-urlencoded'
         else:
@@ -550,6 +570,32 @@ class TplinkRouterSG(TplinkBaseRouter):
         if self._logger:
             self._logger.debug(error)
         raise ClientError(error)
+
+    def _accepts_json(self, path: str) -> bool:
+        """Probe with a read, so a firmware that only knows forms never gets a JSON write."""
+        try:
+            table = self._request_json(path, {'operation': 'load'})
+        except SessionExpired:
+            raise
+        except ClientError:
+            return False
+        return isinstance(table, list) or (isinstance(table, dict) and 'list' in table)
+
+    def _insert_ipv4_reservation(self, path: str, row: dict) -> None:
+        """Archer BE550 v2.0 (1.3.3) answers a form insert with HTTP 500 and stores nothing.
+
+        Only a yes from the probe is remembered. A passing router error can look like a refusal,
+        and remembering it would keep a BE550 on the form until the client is recreated.
+        """
+        if self._plain_body:
+            return super()._insert_ipv4_reservation(path, row)
+        if not self._json_reservations and not self._accepts_json(path):
+            return super()._insert_ipv4_reservation(path, row)
+        self._json_reservations = True
+        # The web UI generates the key and the router stores it with the row.
+        new = {'key': token_urlsafe(16)[:21], 'hostname': row['hostname'], 'ip': row['ip'],
+               'mac': row['mac'], 'enable': row['enable']}
+        self._request_json(path, {'operation': 'insert', 'new': [new], 'index': 0})
 
     def _is_valid_response(self, data: dict) -> bool:
         return 'success' in data and data['success']
