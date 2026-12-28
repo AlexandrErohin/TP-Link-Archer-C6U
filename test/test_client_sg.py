@@ -42,7 +42,7 @@ class TestTplinkRouterSGJsonReservations(TestCase):
     """Archer BE550 v2.0 (1.3.3): its web UI loads and inserts reservations as JSON."""
     PATH = 'admin/dhcps?form=reservation'
 
-    def _router(self, takes_json: bool = True):
+    def _router(self, takes_json: bool = True, empty_table=None):
         """A fake router with real encryption. Returns the client and the decrypted requests."""
         client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
         client._logged, client._stok, client._sysauth = True, 'test_stok', 'test_sysauth'
@@ -64,7 +64,8 @@ class TestTplinkRouterSGJsonReservations(TestCase):
             if body['operation'] == 'insert':
                 new = body['new'] if as_json else [json.loads(body['new'])]
                 rows.extend(new)
-            answer = {'success': True, 'others': {'max_rules': 256}, 'data': list(rows)}
+            data_block = list(rows) if rows or empty_table is None else empty_table
+            answer = {'success': True, 'others': {'max_rules': 256}, 'data': data_block}
             response.json.return_value = {'data': client._aes_encrypt(json.dumps(answer))}
             return response
 
@@ -148,6 +149,24 @@ class TestTplinkRouterSGJsonReservations(TestCase):
         client, _, _, _ = self._router()
         with patch.object(client, '_request_json', return_value={'list': []}):
             self.assertIs(client._accepts_json(self.PATH), True)
+
+    def test_empty_object_table_counts_as_json(self) -> None:
+        client, _, _, _ = self._router()
+        with patch.object(client, '_request_json', return_value={}):
+            self.assertIs(client._accepts_json(self.PATH), True)
+
+    def test_empty_object_json_load_still_inserts_as_json(self) -> None:
+        client, sent, rows, fake_post = self._router(empty_table={})
+        with patch('tplinkrouterc6u.client.sg.post', side_effect=fake_post):
+            client.add_ipv4_reservation('02:00:00:00:00:17', '192.168.0.117', verify=False)
+        self.assertEqual([s[1] for s in sent if s[3]['operation'] == 'insert'], ['application/json'])
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(client._json_reservations)
+
+    def test_unknown_json_load_object_keeps_the_form_insert(self) -> None:
+        client, _, _, _ = self._router()
+        with patch.object(client, '_request_json', return_value={'success': True}):
+            self.assertIs(client._accepts_json(self.PATH), False)
 
     def test_expired_session_during_the_check_is_not_taken_for_a_no(self) -> None:
         client, _, _, _ = self._router()

@@ -579,7 +579,13 @@ class TplinkRouterSG(TplinkBaseRouter):
             raise
         except ClientError:
             return False
-        return isinstance(table, list) or (isinstance(table, dict) and 'list' in table)
+        # Same empty-table shapes as reservation load: [] / {} / {"list": [...]}.
+        # {} is an empty table on some firmware, not a JSON refusal.
+        try:
+            self._as_list(table, 'list', 'IPv4 reservation')
+        except ClientError:
+            return False
+        return True
 
     def _insert_ipv4_reservation(self, path: str, row: dict) -> None:
         """Archer BE550 v2.0 (1.3.3) answers a form insert with HTTP 500 and stores nothing.
