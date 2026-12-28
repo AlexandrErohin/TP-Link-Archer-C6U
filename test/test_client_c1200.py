@@ -764,6 +764,45 @@ class TestTPLinkC1200Client(TestCase):
         qos = self._wan_client({settings: {}, dpi: {}}).get_qos()
         self.assertIsNone(qos.enabled)
 
+    def test_get_qos_keeps_c5400x_implementation(self) -> None:
+        from tplinkrouterc6u.client.c6u import TplinkBaseRouter
+        self.assertIs(
+            TplinkC1200Router.get_qos,
+            TplinkC5400XRouter.get_qos)
+        self.assertIsNot(
+            TplinkC5400XRouter.get_qos,
+            TplinkBaseRouter.get_qos)
+
+        class TPLinkRouterTest(TplinkC5400XRouter):
+            def request(
+                self,
+                path: str,
+                data: str,
+                ignore_response: bool = False,
+                ignore_errors: bool = False,
+            ) -> dict | None:
+                self.paths.append(path)
+                if path == "admin/qos?form=settings&operation=read":
+                    return {"enable": "on"}
+                if path == "admin/smart_network?form=dpi_qos&operation=read":
+                    return {
+                        "downstream_bandwidth": 1024000,
+                        "upstream_bandwidth": 102400,
+                        "qos_mode": "custom",
+                        "bandwidth_mode": "auto",
+                    }
+                raise AssertionError("unexpected path {}".format(path))
+
+        client = TPLinkRouterTest("", "x" * 200)
+        client.paths = []
+        qos = client.get_qos()
+        self.assertEqual(client.paths, [
+            "admin/qos?form=settings&operation=read",
+            "admin/smart_network?form=dpi_qos&operation=read",
+        ])
+        self.assertEqual((qos.enabled, qos.mode, qos.bandwidth_mode), (True, "custom", "auto"))
+        self.assertEqual((qos.download_bandwidth, qos.upload_bandwidth), (1000.0, 100.0))
+
     def test_get_security_settings(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
             def request(

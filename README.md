@@ -252,7 +252,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_speed_test |   | Result of the router's own speed test, Mbit/s (Archer C5400X) | [SpeedTest](#speed_test) |
 | start_speed_test |   | Starts the router's own speed test (Archer C5400X). Loads the WAN for a while — avoid binding to a casual HA button. Call get_speed_test until its status is idle or fail, without logging out in between (like the web page) |   |
 | get_wan_port_speed |   | Internet port Speed & Duplex value (`auto`, `1000F`, …) and the choices the router offers (Archer C5400X) | [WanPortSpeed](#wan_port_speed) |
-| get_qos |   | Whether QoS is on and the total up/download bandwidth it shares out, Mbit/s (C6U / SG family via `smart_network?form=qos`; Archer C5400X via its own forms). `mode` / `bandwidth_mode` stay `None` on the C6U/SG form | [QoSSettings](#qos_settings) |
+| get_qos |   | Whether QoS is on and the total up/download bandwidth it shares out, Mbit/s (C6U / SG / AX72 / V1_11 via `smart_network?form=qos`; C5400X / C1200 via their own forms). `mode` / `bandwidth_mode` stay `None` on the C6U / SG form. A missing or unknown unit leaves that bandwidth `None`. `ClientError` if the form is missing or the reply is unreadable; `SessionExpired` if the session ran out. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [QoSSettings](#qos_settings) |
 | get_firmware_update |   | Installed firmware and, from TP-Link's cloud as the web UI shows it, the newest version and whether it is newer (Archer C5400X). Read only: it never starts the upgrade. Cloud fields stay empty/`None` without WAN or a TP-Link ID (local-only integrations should treat that as expected) | [FirmwareUpdate](#firmware_update) |
 | get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (Archer C5400X) | [RebootSchedule](#reboot_schedule) |
 | set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off (Archer C5400X); what is not given keeps its current value. The router applies it only when its time comes from the internet |   |
@@ -902,11 +902,11 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 ### <a id="qos_settings">QoSSettings</a>
 | Field | Description | Type |
 | --- |---|---|
-| enabled | QoS is on | bool, None |
-| mode | QoS mode, e.g. `custom` | str, None |
-| bandwidth_mode | `auto` (from the last speed test) or manual | str, None |
-| download_bandwidth | Total download bandwidth, Mbit/s | float, None |
-| upload_bandwidth | Total upload bandwidth, Mbit/s | float, None |
+| enabled | QoS is on. `None` if the flag is missing or unreadable | bool, None |
+| mode | QoS mode, e.g. `custom` (C5400X / C1200). `None` on C6U / SG / AX72 / V1_11 | str, None |
+| bandwidth_mode | `auto` (from the last speed test) or manual (C5400X / C1200). `None` on C6U / SG / AX72 / V1_11 | str, None |
+| download_bandwidth | Total download bandwidth, Mbit/s. `None` if the value or unit is missing or unreadable | float, None |
+| upload_bandwidth | Total upload bandwidth, Mbit/s. `None` if the value or unit is missing or unreadable | float, None |
 
 ### <a id="security_settings">SecuritySettings</a>
 | Field | Description | Type |

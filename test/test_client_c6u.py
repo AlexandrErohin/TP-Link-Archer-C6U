@@ -2536,6 +2536,24 @@ class TestTPLinkClient(TestCase):
     def test_get_qos_session_expired_propagates(self) -> None:
         with self.assertRaises(SessionExpired):
             self._qos_router(SessionExpired('session expired')).get_qos()
+
+    def test_get_qos_missing_form_raises(self) -> None:
+        with self.assertRaises(ClientError):
+            self._qos_router({'success': False, 'errorcode': 'no such callback'}).get_qos()
+
+    def test_get_qos_non_dict_raises(self) -> None:
+        with self.assertRaises(ClientError):
+            self._qos_router(['enable', 'off']).get_qos()
+
+    def test_get_qos_missing_optional_fields_stay_none(self) -> None:
+        settings = self._qos_router({
+            'up_band': '1000', 'down_band': '1000'}).get_qos()
+        self.assertIsNone(settings.enabled)
+        self.assertIsNone(settings.upload_bandwidth)
+        self.assertIsNone(settings.download_bandwidth)
+        self.assertIsNone(settings.mode)
+        self.assertIsNone(settings.bandwidth_mode)
+
     # Replies captured from Archer AX23 v2.0 (firmware 1.1.2 Build 20250814).
     SEC_REPLIES = {
         'admin/administration?form=remote': {

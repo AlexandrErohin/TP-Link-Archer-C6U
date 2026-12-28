@@ -1489,14 +1489,20 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def get_qos(self) -> QoSSettings:
         """QoS on/off and the total up/download bandwidth it shares out, in Mbit/s.
 
-        Reads ``smart_network?form=qos`` (C6U / SG family). Bandwidths are
-        converted from the form's own unit (``up_unit`` / ``down_unit``) to
-        Mbit/s to match the web UI; an unknown unit leaves that value ``None``.
-        This form has no QoS-mode fields, so ``mode`` and ``bandwidth_mode`` stay
-        ``None``. ``SessionExpired`` when the session ran out.
+        Reads ``smart_network?form=qos`` (C6U / SG / AX72 / V1_11). Bandwidths are
+        converted from the form's own unit (``up_unit`` / ``down_unit``) to Mbit/s.
+        A missing or unknown unit, or an unparseable value, leaves that bandwidth
+        ``None``. This form has no QoS-mode fields, so ``mode`` and ``bandwidth_mode``
+        stay ``None``. Missing optional flags stay ``None``.
+        ``ClientError`` when the firmware has no QoS form or the reply is not a dict.
+        ``SessionExpired`` when the session ran out.
+        Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware.
+        C5400X / C1200 keep their own forms.
         """
         data = self._request_form(self._url_qos, 'read')
-        data = data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            raise ClientError(
+                '{} - QoS form returned an unreadable payload'.format(self.__class__.__name__))
         return QoSSettings(
             enabled=self._status_flag(data, 'enable', required=False),
             download_bandwidth=self._qos_bandwidth(data.get('down_band'), data.get('down_unit')),
@@ -1510,6 +1516,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             return None
         try:
             return float(value) * factor
+        except (TypeError, ValueError):
+            return None
+
     def led_status(self) -> bool | None:
         """Whether the router LEDs are switched on; ``None`` when the flag is unreadable.
 
