@@ -2583,6 +2583,77 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(SessionExpired):
             router.get_security_settings()
 
+    def test_get_security_settings_port_forward_envelopes(self) -> None:
+        # Same vs-load shapes as get_ipv4_port_forwards(): a data envelope must
+        # not be counted as zero rules.
+        row = {'name': 'web', 'protocol': 'UDP', 'enable': 'on'}
+        for payload in (
+                [row],
+                {'list': [row]},
+                {'data': [row], 'others': {'max_rules': 64}},
+        ):
+            with self.subTest(payload=payload):
+                settings = self._security_router(overrides={
+                    'admin/nat?form=vs': payload}).get_security_settings()
+                self.assertEqual(settings.port_forwards, 1)
+                self.assertEqual(settings.port_forwards_enabled, 1)
+
+    def test_get_security_settings_unreadable_tables_stay_none(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/nat?form=vs': {'foo': 1},
+            'admin/upnp?form=service': {'foo': 1},
+            'admin/access_control?form=black_list': {'foo': 1},
+        }).get_security_settings()
+        self.assertIsNone(settings.port_forwards)
+        self.assertIsNone(settings.port_forwards_enabled)
+        self.assertIsNone(settings.upnp_mappings)
+        self.assertIsNone(settings.access_control_blocked)
+
+    def test_get_security_settings_access_mode_case_insensitive(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/access_control?form=mode': {'access_mode': 'Black'}}).get_security_settings()
+        self.assertEqual(settings.access_control_mode, 'blacklist')
+        self.assertEqual(settings.access_control_blocked, 1)
+
+    def test_get_security_settings_other_client_error_propagates(self) -> None:
+        router = self._security_router(errors={
+            'admin/administration?form=remote': ClientError('unknown response')})
+        with self.assertRaises(ClientError) as ctx:
+            router.get_security_settings()
+        self.assertIn('unknown response', str(ctx.exception))
+
+    def test_get_security_settings_reads_through_request_form(self) -> None:
+        calls = []
+        replies = self.SEC_REPLIES
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                calls.append((path.split('&')[0], data, ignore_errors))
+                return replies[path.split('&')[0]]
+
+        TPLinkRouterTest('', '').get_security_settings()
+        self.assertTrue(calls)
+        self.assertTrue(all(ignore for _, _, ignore in calls))
+        self.assertIn(('admin/administration?form=remote', 'operation=read', True), calls)
+        self.assertIn(('admin/nat?form=vs', 'operation=load', True), calls)
+        self.assertIn(('admin/access_control?form=black_list', 'operation=load', True), calls)
+
+    def test_get_security_settings_form_error_envelope_is_none(self) -> None:
+        replies = dict(self.SEC_REPLIES)
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                base = path.split('&')[0]
+                if base == 'admin/nat?form=dmz':
+                    return {'success': False, 'errorcode': 'no such callback'}
+                return replies[base]
+
+        settings = TPLinkRouterTest('', '').get_security_settings()
+        self.assertIsNone(settings.dmz)
+        self.assertTrue(settings.spi_firewall)
+
     LED_PATH = 'admin/ledgeneral?form=setting'
     LED_NIGHT_PATH = 'admin/ledpm?form=setting'
 

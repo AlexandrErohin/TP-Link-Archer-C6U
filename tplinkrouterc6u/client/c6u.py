@@ -1,3 +1,4 @@
+from collections import Counter
 from hashlib import md5
 from macaddress import EUI48
 from re import fullmatch, search
@@ -37,7 +38,6 @@ from tplinkrouterc6u.common.dataclass import (
     RouterPortStatus,
     SecuritySettings,
 )
-from collections import Counter
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
 from abc import abstractmethod
@@ -374,7 +374,6 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_access_control_enable = 'admin/access_control?form=enable'
         self._url_access_control_mode = 'admin/access_control?form=mode'
         self._url_access_control_black_list = 'admin/access_control?form=black_list'
-        # Security / NAT / Administration pages read by get_security_settings().
         self._url_administration_remote = 'admin/administration?form=remote'
         self._url_administration_https = 'admin/administration?form=https'
         self._url_nat_dmz = 'admin/nat?form=dmz'
@@ -1538,15 +1537,21 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def _security_read(self, path: str, operation: str = 'read'):
         """Read one security/settings form, or ``None`` when the firmware lacks it.
 
-        Only a missing form (``ClientError``) maps to ``None``; ``SessionExpired``
-        still propagates so an expired session is never read as "feature absent".
+        ``_request_form`` turns a missing or rejected form into ``ClientError``
+        (``no such callback`` and the same ``failed:`` envelope). Only that case
+        maps to ``None``. ``SessionExpired`` and other ``ClientError`` from
+        ``request()`` (decrypt failure, invalid JSON) propagate, so they are
+        never read as "feature absent".
         """
         try:
             return self._request_form(path, operation)
         except SessionExpired:
             raise
-        except ClientError:
-            return None
+        except ClientError as error:
+            text = str(error)
+            if 'no such callback' in text.lower() or ' failed: ' in text:
+                return None
+            raise
 
     def get_security_settings(self) -> SecuritySettings:
         """Remote management, DMZ, UPnP, port forwards, SPI firewall and Access Control.
@@ -1554,8 +1559,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         Read-only overview of the Security, NAT and Administration pages. Counts
         only: no client names, MACs or the WAN address. A page the firmware lacks
         leaves its own fields ``None`` instead of failing the whole call.
-        Verified on Archer AX23 v2.0 (``TplinkRouterSG``). ``SessionExpired`` when
-        the session ran out.
+        Verified on Archer AX23 v2.0 (``TplinkRouterSG``); C6U / AX72 / V1_11 were
+        not confirmed on hardware. ``SessionExpired`` when the session ran out.
+        Other ``ClientError`` values besides a missing form are raised.
         """
         remote = self._security_read(self._url_administration_remote)
         https = self._security_read(self._url_administration_https)
@@ -1563,7 +1569,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         firewall = self._security_read(self._url_security_firewall)
         upnp = self._security_read(self._url_upnp_enable)
         access_control = self._security_read(self._url_access_control_enable)
-        forwards = self._security_rows(self._security_read(self._url_ipv4_port_forwards, 'load'))
+        forwards = self._security_port_forwards(
+            self._security_read(self._url_ipv4_port_forwards, 'load'))
         mappings = self._security_rows(self._security_read(self._url_upnp_service, 'load'))
         mode = self._security_read(self._url_access_control_mode)
 
@@ -1598,17 +1605,40 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 1 for row in forwards
                 if isinstance(row, dict) and self._status_flag(row, 'enable', required=False))
         if isinstance(mode, dict):
-            settings.access_control_mode = {
-                'black': 'blacklist', 'white': 'whitelist'}.get(mode.get('access_mode'))
+            value = mode.get('access_mode')
+            if isinstance(value, str):
+                # Same case-insensitive white/black mapping as get_access_control().
+                settings.access_control_mode = {
+                    'black': 'blacklist', 'white': 'whitelist'}.get(value.lower())
         if settings.access_control_mode == 'blacklist':
             blocked = self._security_rows(
                 self._security_read(self._url_access_control_black_list, 'load'))
             settings.access_control_blocked = None if blocked is None else len(blocked)
         return settings
 
+    @classmethod
+    def _security_port_forwards(cls, data) -> list | None:
+        """Port-forward rows, or ``None`` when the load is missing or unreadable.
+
+        ``get_ipv4_port_forwards()`` already accepts a bare list and the
+        ``data`` / ``list`` envelopes. An unknown object must stay ``None``
+        here: counting it as zero would hide rules that ``get_ipv4_port_forwards``
+        still returns.
+        """
+        if data is None:
+            return None
+        try:
+            return cls._as_port_forward_list(data)
+        except ClientError:
+            return None
+
     @staticmethod
     def _security_rows(data) -> list | None:
-        """A bare list, a ``{"list": [...]}`` envelope, or ``{}``/``None`` as empty/absent."""
+        """A bare list, a ``{"list": [...]}`` envelope, or ``{}`` as empty.
+
+        ``None`` when the read failed or the object is not a known table, so an
+        unreadable UPnP or blacklist answer is not counted as zero rows.
+        """
         if data is None:
             return None
         if isinstance(data, list):
@@ -1617,7 +1647,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             if not data:
                 return []
             value = data.get('list')
-            return value if isinstance(value, list) else []
+            return value if isinstance(value, list) else None
         return None
 
     @staticmethod
