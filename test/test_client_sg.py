@@ -195,6 +195,29 @@ class TestTplinkRouterSGUnit(TestCase):
             auth.assert_called_once()
             logout.assert_called_once()
 
+    def test_supports_false_when_authorize_fails(self) -> None:
+        client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
+        with patch.object(client, 'authorize', side_effect=ClientException('login failed')), \
+             patch.object(client, 'logout') as logout:
+            self.assertFalse(client.supports())
+            logout.assert_not_called()
+
+    def test_supports_true_when_logout_fails_after_authorize(self) -> None:
+        """A proven SG login must not fall through to TplinkRouter (HA #491)."""
+        client = TplinkRouterSG('http://192.168.0.1', 'testpassword')
+
+        def authorize() -> None:
+            client._logged = True
+            client._stok = 'stok-token'
+            client._sysauth = 'cookie'
+
+        with patch.object(client, 'authorize', side_effect=authorize), \
+             patch.object(client, 'logout', side_effect=ClientException('logout failed')):
+            self.assertTrue(client.supports())
+        self.assertFalse(client._logged)
+        self.assertEqual(client._stok, '')
+        self.assertEqual(client._sysauth, '')
+
     def test_build_login_signature_real_key_size(self) -> None:
         """Regression test for #171/#185.
 

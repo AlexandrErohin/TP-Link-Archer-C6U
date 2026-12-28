@@ -82,19 +82,26 @@ class TplinkRouterSG(TplinkBaseRouter):
 
         Certification strings (SG CLS L1 STAGE2 / EU CE RED) are a strong
         positive hint for passive discovery, but some firmwares use the same
-        crypto without those labels (e.g. Archer BE600 US). Always try a real
-        authorize/logout; a wrong scheme fails and the provider moves on.
+        crypto without those labels (e.g. Archer BE600 US). A successful
+        authorize() already identifies the scheme; a wrong scheme fails and
+        the provider moves on.
         """
         if len(self.password) > 125:
             return False
         try:
             self.authorize()
-            self.logout()
-            return True
         except Exception:
-            pass
-
-        return False
+            return False
+        try:
+            self.logout()
+        except Exception:
+            # get_client() returns this instance for a later authorize().
+            # A failed logout must not drop a proven SG login: TplinkRouter
+            # would then claim the same login?form=keys firmware.
+            self._stok = ''
+            self._sysauth = ''
+            self._logged = False
+        return True
 
     def _check_sg_certification(self) -> bool:
         """Check if the router has SG_L1_S2 or CE_RED certification.
