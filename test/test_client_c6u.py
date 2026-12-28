@@ -3663,6 +3663,58 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.wan_ipv6_addr_type, None)
         self.assertEqual(result.ipv6_site_prefix_length, None)
 
+    def _ipv6_status_for_pppoev6(self, pppoe_reply):
+        """PPPoEv6 replies in the shape Archer AX23 v2.0 fw 1.1.2 sends them."""
+        responses = {
+            'admin/network?form=status_ipv6&operation=read': {
+                'wan_ipv6_enable': 'on',
+                'wan_ipv6_conntype': 'pppoev6',
+                'wan_ipv6_ip6addr': '2001:db8:1::548/64',
+                'wan_ipv6_gateway': 'fe80::1',
+                'wan_ipv6_pridns': '2001:db8::53',
+                'wan_ipv6_snddns': '2001:db8::54',
+                'lan_ipv6_assign_type': 'slaac',
+            },
+            # The inactive dynamic form still carries the delegated prefix.
+            'admin/network?form=wan_ipv6_dynamic&operation=read': {
+                'prefix': '2001:db8:5:4800::',
+                'conn_status': 'disconnected',
+                'conntype': 'pppoev6',
+                'ip6addr': '::',
+            },
+            'admin/network?form=wan_ipv6_pppoe&operation=read': pppoe_reply,
+        }
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                response = responses[path]
+                if isinstance(response, Exception):
+                    raise response
+                return response
+
+        return TPLinkRouterTest('', '').get_ipv6_status()
+
+    def test_get_ipv6_status_pppoev6_reads_pppoe_conn_status(self) -> None:
+        result = self._ipv6_status_for_pppoev6({'conntype': 'pppoev6', 'conn_status': 'connected'})
+
+        self.assertEqual(result.wan_ipv6_conn_status, 'connected')
+        self.assertEqual(result.wan_ipv6_conntype, 'pppoev6')
+        self.assertEqual(result.wan_ipv6_addr, '2001:db8:1::548')
+        self.assertEqual(result.ipv6_site_prefix, '2001:db8:5:4800::')
+
+    def test_get_ipv6_status_pppoev6_without_pppoe_form_is_unknown(self) -> None:
+        result = self._ipv6_status_for_pppoev6(ClientError('no such callback'))
+
+        self.assertIsNone(result.wan_ipv6_conn_status)
+        self.assertEqual(result.wan_ipv6_addr, '2001:db8:1::548')
+        self.assertEqual(result.ipv6_site_prefix, '2001:db8:5:4800::')
+
+    def test_get_ipv6_status_pppoev6_session_expired_propagates(self) -> None:
+        with self.assertRaises(SessionExpired):
+            self._ipv6_status_for_pppoev6(SessionExpired('timeout'))
+
     def test_get_status_wan_macaddr_empty(self) -> None:
         response_status = '''
     {

@@ -969,6 +969,16 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         ipv6_status._wan_ipv6_conn_status = data.get('conn_status', '')
         ipv6_status._ipv6_site_prefix = get_ipv6(data.get('prefix', '::'))
 
+        # The dynamic form reports 'disconnected' while PPPoEv6 is the active WAN type.
+        if ipv6_status._wan_ipv6_conntype == 'pppoev6':
+            try:
+                data = self.request('admin/network?form=wan_ipv6_pppoe&operation=read', 'operation=read')
+                ipv6_status._wan_ipv6_conn_status = data.get('conn_status', '')
+            except SessionExpired:
+                raise
+            except ClientError:
+                ipv6_status._wan_ipv6_conn_status = ''
+
         return ipv6_status
 
     @staticmethod
