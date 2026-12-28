@@ -858,6 +858,15 @@ class TestTPLinkC1200Client(TestCase):
         self.assertIsNone(settings.access_control_mode)
         self.assertIsNone(settings.access_control_blocked)
 
+    def test_get_security_settings_keeps_c5400x_implementation(self) -> None:
+        from tplinkrouterc6u.client.c6u import TplinkBaseRouter
+        self.assertIs(
+            TplinkC1200Router.get_security_settings,
+            TplinkC5400XRouter.get_security_settings)
+        self.assertIsNot(
+            TplinkC5400XRouter.get_security_settings,
+            TplinkBaseRouter.get_security_settings)
+
     def test_get_homecare_status(self) -> None:
         class TPLinkRouterTest(TplinkC1200Router):
             def request(

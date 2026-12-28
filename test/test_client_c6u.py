@@ -30,6 +30,7 @@ from tplinkrouterc6u import (
     ParentalControlDevice,
     RouterPortStatus,
     QoSSettings,
+    SecuritySettings,
 )
 from tplinkrouterc6u.common.exception import ClientError, SessionExpired
 
@@ -2535,6 +2536,290 @@ class TestTPLinkClient(TestCase):
     def test_get_qos_session_expired_propagates(self) -> None:
         with self.assertRaises(SessionExpired):
             self._qos_router(SessionExpired('session expired')).get_qos()
+    # Replies captured from Archer AX23 v2.0 (firmware 1.1.2 Build 20250814).
+    SEC_REPLIES = {
+        'admin/administration?form=remote': {
+            'enable': 'off', 'managers': 'all', 'http_port': '80', 'https_port': '443'},
+        'admin/administration?form=https': {'https_enable': 'off'},
+        'admin/nat?form=dmz': {'enable': 'off', 'ipaddr': ''},
+        'admin/security_settings?form=new_enable': {
+            'enable': 'on', 'lan_ping': 'on', 'wan_ping': 'off'},
+        'admin/upnp?form=enable': {'enable': 'off'},
+        'admin/upnp?form=service': {},
+        'admin/access_control?form=enable': {'enable': 'off'},
+        'admin/access_control?form=mode': {'access_mode': 'black'},
+        'admin/nat?form=vs': [
+            {'name': 'a', 'protocol': 'TCP', 'enable': 'off'},
+            {'name': 'b', 'protocol': 'TCP', 'enable': 'off'}],
+        'admin/access_control?form=black_list': [{'mac': '02-00-00-00-00-09'}],
+    }
+
+    def _security_router(self, overrides=None, errors=None):
+        replies = {**self.SEC_REPLIES, **(overrides or {})}
+        err = errors or {}
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                base = path.split('&')[0]
+                if base in err:
+                    raise err[base]
+                return replies[base]
+
+        return TPLinkRouterTest('', '')
+
+    def test_get_security_settings(self) -> None:
+        settings = self._security_router().get_security_settings()
+        self.assertIsInstance(settings, SecuritySettings)
+        self.assertFalse(settings.remote_management)
+        self.assertTrue(settings.remote_management_any_address)
+        self.assertEqual(settings.remote_management_http_port, 80)
+        self.assertEqual(settings.remote_management_https_port, 443)
+        self.assertFalse(settings.local_https)
+        self.assertFalse(settings.dmz)
+        self.assertIsNone(settings.dmz_host)
+        self.assertFalse(settings.upnp)
+        self.assertEqual(settings.upnp_mappings, 0)
+        self.assertEqual(settings.upnp_mappings_by_protocol, {})
+        self.assertEqual(settings.port_forwards, 2)
+        self.assertEqual(settings.port_forwards_enabled, 0)
+        self.assertTrue(settings.spi_firewall)
+        self.assertFalse(settings.ping_from_wan)
+        self.assertTrue(settings.ping_from_lan)
+        self.assertFalse(settings.access_control)
+        self.assertEqual(settings.access_control_mode, 'blacklist')
+        self.assertEqual(settings.access_control_blocked, 1)
+
+    def test_get_security_settings_dmz_host(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/nat?form=dmz': {'enable': 'on', 'ipaddr': '192.168.0.50'}}).get_security_settings()
+        self.assertTrue(settings.dmz)
+        self.assertEqual(settings.dmz_host, '192.168.0.50')
+
+    def test_get_security_settings_upnp_mappings(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/upnp?form=enable': {'enable': 'on'},
+            'admin/upnp?form=service': [
+                {'protocol': 'TCP'}, {'protocol': 'tcp'}, {'protocol': 'UDP'}, {}]}).get_security_settings()
+        self.assertTrue(settings.upnp)
+        self.assertEqual(settings.upnp_mappings, 4)
+        self.assertEqual(settings.upnp_mappings_by_protocol, {'TCP': 2, 'UDP': 1})
+
+    def test_get_security_settings_whitelist_skips_blacklist_count(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/access_control?form=mode': {'access_mode': 'white'}}).get_security_settings()
+        self.assertEqual(settings.access_control_mode, 'whitelist')
+        self.assertIsNone(settings.access_control_blocked)
+
+    def test_get_security_settings_missing_form_is_none(self) -> None:
+        # A firmware without the DMZ and UPnP forms: only those fields stay None.
+        settings = self._security_router(errors={
+            'admin/nat?form=dmz': ClientError('no such callback'),
+            'admin/upnp?form=enable': ClientError('no such callback'),
+            'admin/upnp?form=service': ClientError('no such callback'),
+        }).get_security_settings()
+        self.assertIsNone(settings.dmz)
+        self.assertIsNone(settings.upnp)
+        self.assertIsNone(settings.upnp_mappings)
+        self.assertTrue(settings.spi_firewall)
+
+    def test_get_security_settings_session_expired_propagates(self) -> None:
+        router = self._security_router(errors={
+            'admin/administration?form=remote': SessionExpired('session expired')})
+        with self.assertRaises(SessionExpired):
+            router.get_security_settings()
+
+    def test_get_security_settings_port_forward_envelopes(self) -> None:
+        # Same vs-load shapes as get_ipv4_port_forwards(): a data envelope must
+        # not be counted as zero rules.
+        row = {'name': 'web', 'protocol': 'UDP', 'enable': 'on'}
+        for payload in (
+                [row],
+                {'list': [row]},
+                {'data': [row], 'others': {'max_rules': 64}},
+        ):
+            with self.subTest(payload=payload):
+                settings = self._security_router(overrides={
+                    'admin/nat?form=vs': payload}).get_security_settings()
+                self.assertEqual(settings.port_forwards, 1)
+                self.assertEqual(settings.port_forwards_enabled, 1)
+
+    def test_get_security_settings_unreadable_tables_stay_none(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/nat?form=vs': {'foo': 1},
+            'admin/upnp?form=service': {'foo': 1},
+            'admin/access_control?form=black_list': {'foo': 1},
+        }).get_security_settings()
+        self.assertIsNone(settings.port_forwards)
+        self.assertIsNone(settings.port_forwards_enabled)
+        self.assertIsNone(settings.upnp_mappings)
+        self.assertIsNone(settings.access_control_blocked)
+
+    def test_get_security_settings_access_mode_case_insensitive(self) -> None:
+        settings = self._security_router(overrides={
+            'admin/access_control?form=mode': {'access_mode': 'Black'}}).get_security_settings()
+        self.assertEqual(settings.access_control_mode, 'blacklist')
+        self.assertEqual(settings.access_control_blocked, 1)
+
+    def test_get_security_settings_other_client_error_propagates(self) -> None:
+        router = self._security_router(errors={
+            'admin/administration?form=remote': ClientError('unknown response')})
+        with self.assertRaises(ClientError) as ctx:
+            router.get_security_settings()
+        self.assertIn('unknown response', str(ctx.exception))
+
+    def test_get_security_settings_reads_through_request_form(self) -> None:
+        calls = []
+        replies = self.SEC_REPLIES
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                calls.append((path.split('&')[0], data, ignore_errors))
+                return replies[path.split('&')[0]]
+
+        TPLinkRouterTest('', '').get_security_settings()
+        self.assertTrue(calls)
+        self.assertTrue(all(ignore for _, _, ignore in calls))
+        self.assertIn(('admin/administration?form=remote', 'operation=read', True), calls)
+        self.assertIn(('admin/nat?form=vs', 'operation=load', True), calls)
+        self.assertIn(('admin/access_control?form=black_list', 'operation=load', True), calls)
+
+    def test_get_security_settings_form_error_envelope_is_none(self) -> None:
+        replies = dict(self.SEC_REPLIES)
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path, data, ignore_response=False, ignore_errors=False):
+                base = path.split('&')[0]
+                if base == 'admin/nat?form=dmz':
+                    return {'success': False, 'errorcode': 'no such callback'}
+                return replies[base]
+
+        settings = TPLinkRouterTest('', '').get_security_settings()
+        self.assertIsNone(settings.dmz)
+        self.assertTrue(settings.spi_firewall)
+
+    LED_PATH = 'admin/ledgeneral?form=setting'
+    LED_NIGHT_PATH = 'admin/ledpm?form=setting'
+
+    def _led_router(self, enable='on', drop_writes: bool = False, error: dict | None = None):
+        """Return (client, calls, state) for the LED forms, as on Archer AX23 v2.0 fw 1.1.2."""
+        calls = []
+        state = {'enable': enable}
+        led_path = self.LED_PATH
+        night_path = self.LED_NIGHT_PATH
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | list | None:
+                calls.append((path, data))
+                if error is not None:
+                    return dict(error)
+                body = dict(parse_qsl(data))
+                if path == night_path and body == {'operation': 'read'}:
+                    return {'enable': state['enable'], 'time_start': '22:00', 'time_end': '06:00',
+                            'ledpm_support': 'yes'}
+                if path != led_path:
+                    raise AssertionError('unexpected path {}'.format(path))
+                if body['operation'] == 'write' and not drop_writes:
+                    state['enable'] = body['enable']
+                return {'enable': state['enable'], 'time_set': 'yes', 'ledst_support': 'yes'}
+
+        return TPLinkRouterTest('', ''), calls, state
+
+    def test_led_status(self) -> None:
+        for raw, expected in (('on', True), ('off', False), ('', None), ('unknown', None)):
+            with self.subTest(raw=raw):
+                client, calls, _ = self._led_router(enable=raw)
+                self.assertIs(client.led_status(), expected)
+                self.assertIs(client.led_night_mode_status(), expected)
+                self.assertEqual(calls, [(self.LED_PATH, 'operation=read'),
+                                         (self.LED_NIGHT_PATH, 'operation=read')])
+
+    def test_led_status_unsupported_form(self) -> None:
+        client, _, _ = self._led_router(error={'success': False, 'errorcode': 'no such callback'})
+        for call in (client.led_status, client.led_night_mode_status, lambda: client.set_led(True)):
+            with self.assertRaises(ClientError):
+                call()
+
+    def test_set_led(self) -> None:
+        client, calls, state = self._led_router(enable='on')
+        client.set_led(False)
+        self.assertEqual(state['enable'], 'off')
+        client.set_led(True)
+        self.assertEqual(state['enable'], 'on')
+        self.assertEqual(calls, [
+            (self.LED_PATH, 'operation=write&enable=off'),
+            (self.LED_PATH, 'operation=read'),
+            (self.LED_PATH, 'operation=write&enable=on'),
+            (self.LED_PATH, 'operation=read'),
+        ])
+
+    def test_set_led_not_persisted(self) -> None:
+        client, _, _ = self._led_router(enable='on', drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_led(False)
+        self.assertIn('did not store', str(ctx.exception))
+
+    def test_set_led_unreadable_readback(self) -> None:
+        client, _, _ = self._led_router(enable='on')
+        request = client.request
+
+        def unreadable(path, data, ignore_response=False, ignore_errors=False):
+            answer = request(path, data, ignore_response, ignore_errors)
+            if dict(parse_qsl(data)).get('operation') == 'read':
+                return {'enable': 'maybe'}
+            return answer
+
+        client.request = unreadable
+        with self.assertRaises(ClientError):
+            client.set_led(False)
+
+    def test_set_led_write_error_answer(self) -> None:
+        client, calls, _ = self._led_router(enable='on')
+
+        def request(path, data, ignore_response=False, ignore_errors=False):
+            calls.append((path, data))
+            return {'success': False, 'errorcode': 'no such callback'}
+
+        client.request = request
+        with self.assertRaises(ClientError) as ctx:
+            client.set_led(False)
+        self.assertIn('no such callback', str(ctx.exception))
+        self.assertEqual(calls, [(self.LED_PATH, 'operation=write&enable=off')])
+
+    def test_set_led_write_client_error_uses_readback(self) -> None:
+        # Encrypted SG raises ClientError for a plaintext {"success": true} write.
+        client, calls, state = self._led_router(enable='on')
+        request = client.request
+
+        def write_raises(path, data, ignore_response=False, ignore_errors=False):
+            answer = request(path, data, ignore_response, ignore_errors)
+            if dict(parse_qsl(data)).get('operation') == 'write':
+                raise ClientError('no encrypted data block')
+            return answer
+
+        client.request = write_raises
+        client.set_led(False)
+        self.assertEqual(state['enable'], 'off')
+        self.assertEqual(calls, [
+            (self.LED_PATH, 'operation=write&enable=off'),
+            (self.LED_PATH, 'operation=read'),
+        ])
+
+    def test_set_led_session_expired_on_write(self) -> None:
+        client, calls, _ = self._led_router(enable='on')
+
+        def request(path, data, ignore_response=False, ignore_errors=False):
+            calls.append((path, data))
+            raise SessionExpired('write expired')
+
+        client.request = request
+        with self.assertRaises(SessionExpired):
+            client.set_led(False)
+        self.assertEqual(calls, [(self.LED_PATH, 'operation=write&enable=off')])
 
     PC_LIST_PATH = 'admin/smart_network?form=patrol_owner_list'
     PC_BLOCK_PATH = 'admin/smart_network?form=patrol_owner_block'
@@ -3588,6 +3873,58 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.ipv6_site_prefix, '2401:5:5:4800::')
         self.assertEqual(result.wan_ipv6_addr_type, None)
         self.assertEqual(result.ipv6_site_prefix_length, None)
+
+    def _ipv6_status_for_pppoev6(self, pppoe_reply):
+        """PPPoEv6 replies in the shape Archer AX23 v2.0 fw 1.1.2 sends them."""
+        responses = {
+            'admin/network?form=status_ipv6&operation=read': {
+                'wan_ipv6_enable': 'on',
+                'wan_ipv6_conntype': 'pppoev6',
+                'wan_ipv6_ip6addr': '2001:db8:1::548/64',
+                'wan_ipv6_gateway': 'fe80::1',
+                'wan_ipv6_pridns': '2001:db8::53',
+                'wan_ipv6_snddns': '2001:db8::54',
+                'lan_ipv6_assign_type': 'slaac',
+            },
+            # The inactive dynamic form still carries the delegated prefix.
+            'admin/network?form=wan_ipv6_dynamic&operation=read': {
+                'prefix': '2001:db8:5:4800::',
+                'conn_status': 'disconnected',
+                'conntype': 'pppoev6',
+                'ip6addr': '::',
+            },
+            'admin/network?form=wan_ipv6_pppoe&operation=read': pppoe_reply,
+        }
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                response = responses[path]
+                if isinstance(response, Exception):
+                    raise response
+                return response
+
+        return TPLinkRouterTest('', '').get_ipv6_status()
+
+    def test_get_ipv6_status_pppoev6_reads_pppoe_conn_status(self) -> None:
+        result = self._ipv6_status_for_pppoev6({'conntype': 'pppoev6', 'conn_status': 'connected'})
+
+        self.assertEqual(result.wan_ipv6_conn_status, 'connected')
+        self.assertEqual(result.wan_ipv6_conntype, 'pppoev6')
+        self.assertEqual(result.wan_ipv6_addr, '2001:db8:1::548')
+        self.assertEqual(result.ipv6_site_prefix, '2001:db8:5:4800::')
+
+    def test_get_ipv6_status_pppoev6_client_error_is_unknown(self) -> None:
+        result = self._ipv6_status_for_pppoev6(ClientError('no such callback'))
+
+        self.assertIsNone(result.wan_ipv6_conn_status)
+        self.assertEqual(result.wan_ipv6_addr, '2001:db8:1::548')
+        self.assertEqual(result.ipv6_site_prefix, '2001:db8:5:4800::')
+
+    def test_get_ipv6_status_pppoev6_session_expired_propagates(self) -> None:
+        with self.assertRaises(SessionExpired):
+            self._ipv6_status_for_pppoev6(SessionExpired('timeout'))
 
     def test_get_status_wan_macaddr_empty(self) -> None:
         response_status = '''
