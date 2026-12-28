@@ -2552,6 +2552,64 @@ class TestTPLinkClient(TestCase):
             client.set_led(False)
         self.assertIn('did not store', str(ctx.exception))
 
+    def test_set_led_unreadable_readback(self) -> None:
+        client, _, _ = self._led_router(enable='on')
+        request = client.request
+
+        def unreadable(path, data, ignore_response=False, ignore_errors=False):
+            answer = request(path, data, ignore_response, ignore_errors)
+            if dict(parse_qsl(data)).get('operation') == 'read':
+                return {'enable': 'maybe'}
+            return answer
+
+        client.request = unreadable
+        with self.assertRaises(ClientError):
+            client.set_led(False)
+
+    def test_set_led_write_error_answer(self) -> None:
+        client, calls, _ = self._led_router(enable='on')
+
+        def request(path, data, ignore_response=False, ignore_errors=False):
+            calls.append((path, data))
+            return {'success': False, 'errorcode': 'no such callback'}
+
+        client.request = request
+        with self.assertRaises(ClientError) as ctx:
+            client.set_led(False)
+        self.assertIn('no such callback', str(ctx.exception))
+        self.assertEqual(calls, [(self.LED_PATH, 'operation=write&enable=off')])
+
+    def test_set_led_write_client_error_uses_readback(self) -> None:
+        # Encrypted SG raises ClientError for a plaintext {"success": true} write.
+        client, calls, state = self._led_router(enable='on')
+        request = client.request
+
+        def write_raises(path, data, ignore_response=False, ignore_errors=False):
+            answer = request(path, data, ignore_response, ignore_errors)
+            if dict(parse_qsl(data)).get('operation') == 'write':
+                raise ClientError('no encrypted data block')
+            return answer
+
+        client.request = write_raises
+        client.set_led(False)
+        self.assertEqual(state['enable'], 'off')
+        self.assertEqual(calls, [
+            (self.LED_PATH, 'operation=write&enable=off'),
+            (self.LED_PATH, 'operation=read'),
+        ])
+
+    def test_set_led_session_expired_on_write(self) -> None:
+        client, calls, _ = self._led_router(enable='on')
+
+        def request(path, data, ignore_response=False, ignore_errors=False):
+            calls.append((path, data))
+            raise SessionExpired('write expired')
+
+        client.request = request
+        with self.assertRaises(SessionExpired):
+            client.set_led(False)
+        self.assertEqual(calls, [(self.LED_PATH, 'operation=write&enable=off')])
+
     PC_LIST_PATH = 'admin/smart_network?form=patrol_owner_list'
     PC_BLOCK_PATH = 'admin/smart_network?form=patrol_owner_block'
     # Archer C6 v2.0 fw 1.3.7: owner_id and minutes as strings, flags as JSON bools.

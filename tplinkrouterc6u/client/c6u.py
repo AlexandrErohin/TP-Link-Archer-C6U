@@ -1468,6 +1468,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         """Whether the router LEDs are switched on; ``None`` when the flag is unreadable.
 
         ``ClientError`` when the firmware has no LED form.
+        ``SessionExpired`` when the session ran out.
         """
         return self._status_flag(
             self._request_form(self._url_led, 'read'), 'enable', required=False)
@@ -1475,15 +1476,43 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def set_led(self, enable: bool) -> None:
         """Turn the router LEDs on or off, then re-read the setting.
 
-        ``ClientException`` when the router accepted the write but did not store it.
+        Some firmwares answer a successful write with ``{"success": true}`` and no
+        ``data`` block. Encrypted SG raises ``ClientError`` for that plaintext
+        answer even with ``ignore_errors``, so the write answer is not trusted and
+        the flag is re-read. ``ClientError`` when the readback flag is missing or
+        unreadable, ``ClientException`` when a valid stored flag does not match,
+        ``SessionExpired`` when the session ran out on the write or the readback.
         """
-        self._request_form(self._url_led, 'write', {'enable': 'on' if enable else 'off'})
-        if self._status_flag(self._request_form(self._url_led, 'read'), 'enable') != enable:
+        # Plain request() rejects a successful write with no data block. Encrypted SG
+        # raises ClientError for that plaintext answer even with ignore_errors.
+        # SessionExpired is a ClientError subclass and must not be swallowed: a later
+        # readback that already shows the new flag would otherwise report success.
+        try:
+            answer = self.request(
+                self._url_led,
+                urlencode({'operation': 'write', 'enable': 'on' if enable else 'off'}),
+                ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - LED write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+        stored = self._request_form(self._url_led, 'read')
+        if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted LED={} but did not store it'.format(enable))
 
     def led_night_mode_status(self) -> bool | None:
-        """Whether the LED night schedule is on; ``None`` when the flag is unreadable."""
+        """Whether the LED night schedule is on; ``None`` when the flag is unreadable.
+
+        ``ClientError`` when the firmware has no LED night-mode form.
+        ``SessionExpired`` when the session ran out.
+        """
         return self._status_flag(
             self._request_form(self._url_led_night_mode, 'read'), 'enable', required=False)
 
