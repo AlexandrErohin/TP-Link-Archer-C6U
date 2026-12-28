@@ -3704,7 +3704,7 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(result.wan_ipv6_addr, '2001:db8:1::548')
         self.assertEqual(result.ipv6_site_prefix, '2001:db8:5:4800::')
 
-    def test_get_ipv6_status_pppoev6_without_pppoe_form_is_unknown(self) -> None:
+    def test_get_ipv6_status_pppoev6_client_error_is_unknown(self) -> None:
         result = self._ipv6_status_for_pppoev6(ClientError('no such callback'))
 
         self.assertIsNone(result.wan_ipv6_conn_status)
