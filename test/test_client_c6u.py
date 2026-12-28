@@ -2489,6 +2489,69 @@ class TestTPLinkClient(TestCase):
             client.set_device_isolation(True)
         self.assertIn('did not store', str(ctx.exception))
 
+    LED_PATH = 'admin/ledgeneral?form=setting'
+    LED_NIGHT_PATH = 'admin/ledpm?form=setting'
+
+    def _led_router(self, enable='on', drop_writes: bool = False, error: dict | None = None):
+        """Return (client, calls, state) for the LED forms, as on Archer AX23 v2.0 fw 1.1.2."""
+        calls = []
+        state = {'enable': enable}
+        led_path = self.LED_PATH
+        night_path = self.LED_NIGHT_PATH
+        router_class = self.router_class
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | list | None:
+                calls.append((path, data))
+                if error is not None:
+                    return dict(error)
+                body = dict(parse_qsl(data))
+                if path == night_path and body == {'operation': 'read'}:
+                    return {'enable': state['enable'], 'time_start': '22:00', 'time_end': '06:00',
+                            'ledpm_support': 'yes'}
+                if path != led_path:
+                    raise AssertionError('unexpected path {}'.format(path))
+                if body['operation'] == 'write' and not drop_writes:
+                    state['enable'] = body['enable']
+                return {'enable': state['enable'], 'time_set': 'yes', 'ledst_support': 'yes'}
+
+        return TPLinkRouterTest('', ''), calls, state
+
+    def test_led_status(self) -> None:
+        for raw, expected in (('on', True), ('off', False), ('', None), ('unknown', None)):
+            with self.subTest(raw=raw):
+                client, calls, _ = self._led_router(enable=raw)
+                self.assertIs(client.led_status(), expected)
+                self.assertIs(client.led_night_mode_status(), expected)
+                self.assertEqual(calls, [(self.LED_PATH, 'operation=read'),
+                                         (self.LED_NIGHT_PATH, 'operation=read')])
+
+    def test_led_status_unsupported_form(self) -> None:
+        client, _, _ = self._led_router(error={'success': False, 'errorcode': 'no such callback'})
+        for call in (client.led_status, client.led_night_mode_status, lambda: client.set_led(True)):
+            with self.assertRaises(ClientError):
+                call()
+
+    def test_set_led(self) -> None:
+        client, calls, state = self._led_router(enable='on')
+        client.set_led(False)
+        self.assertEqual(state['enable'], 'off')
+        client.set_led(True)
+        self.assertEqual(state['enable'], 'on')
+        self.assertEqual(calls, [
+            (self.LED_PATH, 'operation=write&enable=off'),
+            (self.LED_PATH, 'operation=read'),
+            (self.LED_PATH, 'operation=write&enable=on'),
+            (self.LED_PATH, 'operation=read'),
+        ])
+
+    def test_set_led_not_persisted(self) -> None:
+        client, _, _ = self._led_router(enable='on', drop_writes=True)
+        with self.assertRaises(ClientException) as ctx:
+            client.set_led(False)
+        self.assertIn('did not store', str(ctx.exception))
+
     PC_LIST_PATH = 'admin/smart_network?form=patrol_owner_list'
     PC_BLOCK_PATH = 'admin/smart_network?form=patrol_owner_block'
     # Archer C6 v2.0 fw 1.3.7: owner_id and minutes as strings, flags as JSON bools.

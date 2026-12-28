@@ -376,6 +376,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         # so a write sent to ``...&operation=read`` would silently become a read.
         self._url_device_isolation_enable = 'admin/iot_security?form=enable'
         self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
+        self._url_led = 'admin/ledgeneral?form=setting'
+        self._url_led_night_mode = 'admin/ledpm?form=setting'
         self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
         self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
@@ -1461,6 +1463,29 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
+
+    def led_status(self) -> bool | None:
+        """Whether the router LEDs are switched on; ``None`` when the flag is unreadable.
+
+        ``ClientError`` when the firmware has no LED form.
+        """
+        return self._status_flag(
+            self._request_form(self._url_led, 'read'), 'enable', required=False)
+
+    def set_led(self, enable: bool) -> None:
+        """Turn the router LEDs on or off, then re-read the setting.
+
+        ``ClientException`` when the router accepted the write but did not store it.
+        """
+        self._request_form(self._url_led, 'write', {'enable': 'on' if enable else 'off'})
+        if self._status_flag(self._request_form(self._url_led, 'read'), 'enable') != enable:
+            raise ClientException(
+                'Router accepted LED={} but did not store it'.format(enable))
+
+    def led_night_mode_status(self) -> bool | None:
+        """Whether the LED night schedule is on; ``None`` when the flag is unreadable."""
+        return self._status_flag(
+            self._request_form(self._url_led_night_mode, 'read'), 'enable', required=False)
 
     def _load_parental_profile_rows(self) -> list:
         # These forms answer with the success envelope, so a plain request() is enough.

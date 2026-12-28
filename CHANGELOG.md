@@ -5,6 +5,7 @@
 ### Added
 
 - **Deco / Halo:** `get_mesh_clients()` lists each mesh unit with the clients returned by `admin/client?form=client_list` for that unit's MAC. Merge by MAC onto `get_status()` devices for `Device.ap_name`. `get_status()` still reads one `device_mac=default` list and does not fill `ap_name`. Deco client rows have no RSSI, so `MeshClient.signal` stays `None`. A failed per-node `client_list` skips that AP. Per-node lists were confirmed on a Mercusys Halo mesh (H80X / H85X, firmware 1.2.1) and Deco X50. ([#272](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/272), [HA #478](https://github.com/AlexandrErohin/home-assistant-tplink-router/issues/478)).
+- **C6U / SG / AX72 / V1_11:** `led_status()` / `set_led()` (`admin/ledgeneral?form=setting`) and read-only `led_night_mode_status()` (`admin/ledpm?form=setting`). `set_led()` re-reads the setting and raises `ClientException` if it was not stored. C5400X / C1200 keep their own methods. Verified on Archer AX23 v2.0 (firmware 1.1.2 Build 20250814). ([#318](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/318)).
 
 ### Fixed
 
