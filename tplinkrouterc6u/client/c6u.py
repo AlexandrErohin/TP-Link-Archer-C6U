@@ -36,6 +36,7 @@ from tplinkrouterc6u.common.dataclass import (
     ParentalControlProfile,
     ParentalControlDevice,
     RouterPortStatus,
+    QoSSettings,
     SecuritySettings,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
@@ -374,6 +375,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_access_control_enable = 'admin/access_control?form=enable'
         self._url_access_control_mode = 'admin/access_control?form=mode'
         self._url_access_control_black_list = 'admin/access_control?form=black_list'
+        self._url_qos = 'admin/smart_network?form=qos'
         self._url_administration_remote = 'admin/administration?form=remote'
         self._url_administration_https = 'admin/administration?form=https'
         self._url_nat_dmz = 'admin/nat?form=dmz'
@@ -1482,6 +1484,32 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             raise ClientException(
                 'Router accepted Device Isolation={} but did not store it'.format(enable))
 
+    _QOS_UNIT_TO_MBIT = {'gbps': 1000.0, 'mbps': 1.0, 'kbps': 0.001}
+
+    def get_qos(self) -> QoSSettings:
+        """QoS on/off and the total up/download bandwidth it shares out, in Mbit/s.
+
+        Reads ``smart_network?form=qos`` (C6U / SG family). Bandwidths are
+        converted from the form's own unit (``up_unit`` / ``down_unit``) to
+        Mbit/s to match the web UI; an unknown unit leaves that value ``None``.
+        This form has no QoS-mode fields, so ``mode`` and ``bandwidth_mode`` stay
+        ``None``. ``SessionExpired`` when the session ran out.
+        """
+        data = self._request_form(self._url_qos, 'read')
+        data = data if isinstance(data, dict) else {}
+        return QoSSettings(
+            enabled=self._status_flag(data, 'enable', required=False),
+            download_bandwidth=self._qos_bandwidth(data.get('down_band'), data.get('down_unit')),
+            upload_bandwidth=self._qos_bandwidth(data.get('up_band'), data.get('up_unit')),
+        )
+
+    @classmethod
+    def _qos_bandwidth(cls, value, unit) -> float | None:
+        factor = cls._QOS_UNIT_TO_MBIT.get(str(unit).lower())
+        if factor is None:
+            return None
+        try:
+            return float(value) * factor
     def led_status(self) -> bool | None:
         """Whether the router LEDs are switched on; ``None`` when the flag is unreadable.
 

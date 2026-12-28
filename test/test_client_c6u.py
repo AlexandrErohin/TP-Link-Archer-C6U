@@ -29,6 +29,7 @@ from tplinkrouterc6u import (
     ParentalControlProfile,
     ParentalControlDevice,
     RouterPortStatus,
+    QoSSettings,
     SecuritySettings,
 )
 from tplinkrouterc6u.common.exception import ClientError, SessionExpired
@@ -2490,6 +2491,51 @@ class TestTPLinkClient(TestCase):
             client.set_device_isolation(True)
         self.assertIn('did not store', str(ctx.exception))
 
+    QOS_PATH = 'admin/smart_network?form=qos'
+
+    def _qos_router(self, reply):
+        router_class = self.router_class
+        path = self.QOS_PATH
+
+        class TPLinkRouterTest(router_class):
+            def request(self, p, data, ignore_response=False, ignore_errors=False):
+                if p.split('&')[0] != path:
+                    raise AssertionError('unexpected path {}'.format(p))
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+        return TPLinkRouterTest('', '')
+
+    def test_get_qos(self) -> None:
+        # Reply captured from Archer AX23 v2.0 (firmware 1.1.2 Build 20250814).
+        settings = self._qos_router({
+            'enable': 'off', 'up_band': '1000', 'down_band': '1000',
+            'up_unit': 'mbps', 'down_unit': 'mbps'}).get_qos()
+        self.assertIsInstance(settings, QoSSettings)
+        self.assertFalse(settings.enabled)
+        self.assertEqual(settings.download_bandwidth, 1000.0)
+        self.assertEqual(settings.upload_bandwidth, 1000.0)
+        self.assertIsNone(settings.mode)
+        self.assertIsNone(settings.bandwidth_mode)
+
+    def test_get_qos_unit_conversion(self) -> None:
+        settings = self._qos_router({
+            'enable': 'on', 'up_band': '512', 'down_band': '2',
+            'up_unit': 'kbps', 'down_unit': 'gbps'}).get_qos()
+        self.assertTrue(settings.enabled)
+        self.assertEqual(settings.upload_bandwidth, 0.512)
+        self.assertEqual(settings.download_bandwidth, 2000.0)
+
+    def test_get_qos_unknown_unit_or_value_is_none(self) -> None:
+        settings = self._qos_router({
+            'enable': 'off', 'up_band': 'n/a', 'down_band': '100', 'down_unit': 'bogus'}).get_qos()
+        self.assertIsNone(settings.upload_bandwidth)
+        self.assertIsNone(settings.download_bandwidth)
+
+    def test_get_qos_session_expired_propagates(self) -> None:
+        with self.assertRaises(SessionExpired):
+            self._qos_router(SessionExpired('session expired')).get_qos()
     # Replies captured from Archer AX23 v2.0 (firmware 1.1.2 Build 20250814).
     SEC_REPLIES = {
         'admin/administration?form=remote': {
