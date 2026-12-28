@@ -22,7 +22,7 @@ from tplinkrouterc6u.common.dataclass import (
     MeshNode,
     MeshApClients,
 )
-from tplinkrouterc6u.common.exception import ClientException, ClientError
+from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.common.encryption import EncryptionWrapperMRGCMOAEP
 from tplinkrouterc6u.client.mr import TPLinkMRClientBase, TPLinkMRClientBaseGCM
 
@@ -129,6 +129,10 @@ class TPLinkEXClient(TPLinkMRClientBase):
         self._client_wifi_stats_support = True
         self._client_wifi_rates_support = True
         self._client_eth_stats_support = True
+        # None until PCI/cid are confirmed on DEV2_LTE_SERVING_CELL_INFO. Some EX
+        # firmwares reject unknown attribute names, so a miss must not drop the
+        # radio serving-cell fields. Timeout / connection errors stay unlatched.
+        self._lte_serving_cell_identity = None
 
     def supports(self) -> bool:
         try:
@@ -1146,13 +1150,61 @@ class TPLinkEXClient(TPLinkMRClientBase):
 
         self.req_act(acts)
 
-    def get_lte_serving_cells(self) -> List[ServingCell]:
-        acts = [self.ActItem(self.ActItem.GL, 'DEV2_LTE_SERVING_CELL_INFO', attrs=[
-            'networkType', 'cellConnectionStatus', 'band', 'ARFCN', 'downBandWidth', 'downFreq',
-            'downlinkModType', 'uplinkModType', 'CQI', 'RI', 'numRbs', 'RSRP', 'RSRQ',
-        ])]
+    # Radio attrs stay on the serving-cell request even when PCI/cid are unsupported.
+    _SERVING_CELL_RADIO_ATTRS = [
+        'networkType', 'cellConnectionStatus', 'band', 'ARFCN', 'downBandWidth', 'downFreq',
+        'downlinkModType', 'uplinkModType', 'CQI', 'RI', 'numRbs', 'RSRP', 'RSRQ',
+    ]
+    _SERVING_CELL_IDENTITY_ATTRS = ['PCI', 'cid']
+
+    def _lte_serving_cell_rows(self, attrs: list[str]) -> list:
+        acts = [self.ActItem(self.ActItem.GL, 'DEV2_LTE_SERVING_CELL_INFO', attrs=attrs)]
         _, values = self.req_act(acts)
-        raw_cells = self._to_list(values[0] if values else None)
+        return self._to_list(values[0] if values else None)
+
+    def _read_lte_serving_cell_rows(self) -> list:
+        radio = list(self._SERVING_CELL_RADIO_ATTRS)
+        if self._lte_serving_cell_identity is False:
+            return self._lte_serving_cell_rows(radio)
+
+        try:
+            rows = self._lte_serving_cell_rows(radio + list(self._SERVING_CELL_IDENTITY_ATTRS))
+        except (Timeout, RequestsConnectionError, SessionExpired):
+            raise
+        except ClientException:
+            # After identity has worked, a later error is transient and must propagate.
+            if self._lte_serving_cell_identity is True:
+                raise
+            rows = self._lte_serving_cell_rows(radio)
+            self._lte_serving_cell_identity = False
+            return rows
+
+        if any(isinstance(row, dict) and ('PCI' in row or 'cid' in row) for row in rows):
+            self._lte_serving_cell_identity = True
+        elif rows and self._lte_serving_cell_identity is not True:
+            # An empty reply cannot prove the firmware lacks PCI/cid.
+            self._lte_serving_cell_identity = False
+        return rows
+
+    @staticmethod
+    def _serving_cell_optional_int(raw: str | None) -> int | None:
+        if raw is None or raw == '':
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _serving_cell_id(cls, raw: str | None, network_type: int) -> int | None:
+        value = cls._serving_cell_optional_int(raw)
+        # 268435455 (0x0FFFFFFF) is the unset LTE ECI. The same number is a valid NR NCI.
+        if network_type != 8 and value == 268435455:
+            return None
+        return value
+
+    def get_lte_serving_cells(self) -> List[ServingCell]:
+        raw_cells = self._read_lte_serving_cell_rows()
 
         def clean_int(raw: str | None) -> int | None:
             if raw is None or raw == '' or raw == '268435455':
@@ -1164,8 +1216,14 @@ class TPLinkEXClient(TPLinkMRClientBase):
             if c.get('cellConnectionStatus') != '1':
                 continue
             bandwidth = clean_int(c.get('downBandWidth'))
+            network_type = int(c['networkType'])
+            pci = None
+            cell_id = None
+            if self._lte_serving_cell_identity:
+                pci = self._serving_cell_optional_int(c.get('PCI'))
+                cell_id = self._serving_cell_id(c.get('cid'), network_type)
             cells.append(ServingCell(
-                network_type=int(c['networkType']),
+                network_type=network_type,
                 band=int(c['band']),
                 arfcn=int(c['ARFCN']),
                 downlink_bandwidth=bandwidth // 1000 if bandwidth is not None else None,
@@ -1177,6 +1235,8 @@ class TPLinkEXClient(TPLinkMRClientBase):
                 resource_blocks=clean_int(c.get('numRbs')),
                 rsrp=clean_int(c.get('RSRP')),
                 rsrq=clean_int(c.get('RSRQ')),
+                pci=pci,
+                cell_id=cell_id,
             ))
         return cells
 

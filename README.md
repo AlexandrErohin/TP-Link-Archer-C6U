@@ -298,7 +298,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | set_sms_read | sms: [SMS](#sms) | Mark an SMS as read. EX looks the message up across inbox pages; MR sets the message by index |   |
 | delete_sms | sms: [SMS](#sms) | Delete an SMS. EX looks the message up across inbox pages; MR deletes by index |   |
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
-| get_lte_serving_cells | | Get serving cells info for EX series routers; for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
+| get_lte_serving_cells | | Get serving cells info for EX series routers (PCI and cell ID when the firmware returns `PCI` / `cid`); for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
@@ -720,7 +720,7 @@ Not all fields are filled by every client:
 | rsrq | dB | int |
 | rssi | dBm (None when the router does not report it) | int, None |
 | pci | physical cell ID | int, None |
-| cell_id | cell identity (ECI: eNodeB ID * 256 + cell number) | int, None |
+| cell_id | LTE: ECI (eNodeB ID * 256 + cell number); NR: NCI | int, None |
 
 ### <a id="repeater_status">RepeaterStatus</a>
 | Field | Description | Type |

@@ -1840,6 +1840,149 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(cells[1].band, 7)
         self.assertEqual(cells[1].downlink_bandwidth, 15)
         self.assertEqual(cells[1].downlink_modulation, '256QAM')
+        # This fixture has no PCI/cid keys, so identity stays unset.
+        self.assertIsNone(cells[0].pci)
+        self.assertIsNone(cells[0].cell_id)
+        self.assertIsNone(cells[1].pci)
+        self.assertIsNone(cells[1].cell_id)
+        self.assertFalse(client._lte_serving_cell_identity)
+
+    def test_get_lte_serving_cells_identity(self) -> None:
+        # Archer NX200 sample: connected NR row reports decimal PCI and NCI.
+        DEV2_LTE_SERVING_CELL_INFO = (
+            '{"data":[{"networkType": "3", "cellConnectionStatus": "1", "band": "3", "ARFCN": "1300",'
+            '"downBandWidth": "20000", "downFreq": "1815", "downlinkModType": "QPSK", "uplinkModType": "16QAM",'
+            '"CQI": "9", "RI": "1", "numRbs": "8", "RSRP": "-70", "RSRQ": "-6", "PCI": "211", "cid": "1715004"},'
+            '{"networkType": "8", "cellConnectionStatus": "1", "band": "41", "ARFCN": "867326",'
+            '"downBandWidth": "70000", "downFreq": "5135", "downlinkModType": "16QAM", "uplinkModType": "64QAM",'
+            '"CQI": "11", "RI": "4", "numRbs": "1", "RSRP": "0", "RSRQ": "0", "PCI": "541", "cid": "5322932396"},'
+            '{"networkType": "3", "cellConnectionStatus": "0", "band": "1", "ARFCN": "100",'
+            '"downBandWidth": "0", "downFreq": "0", "downlinkModType": "", "uplinkModType": "",'
+            '"CQI": "0", "RI": "0", "numRbs": "0", "RSRP": "0", "RSRQ": "0", "PCI": "", "cid": ""}],'
+            '"operation":"gl", "oid":"DEV2_LTE_SERVING_CELL_INFO","success":true}')
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_LTE_SERVING_CELL_INFO' in data_str:
+                    self.last_serving_cell_request = data_str
+                    return 200, DEV2_LTE_SERVING_CELL_INFO
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        cells = client.get_lte_serving_cells()
+
+        self.assertIn('"PCI":""', client.last_serving_cell_request)
+        self.assertIn('"cid":""', client.last_serving_cell_request)
+        self.assertTrue(client._lte_serving_cell_identity)
+        self.assertEqual(len(cells), 2)
+        self.assertEqual((cells[0].pci, cells[0].cell_id), (211, 1715004))
+        self.assertEqual((cells[1].pci, cells[1].cell_id), (541, 5322932396))
+
+    def test_get_lte_serving_cells_empty_identity(self) -> None:
+        DEV2_LTE_SERVING_CELL_INFO = (
+            '{"data":[{"networkType": "8", "cellConnectionStatus": "1", "band": "41", "ARFCN": "867326",'
+            '"downBandWidth": "70000", "downFreq": "5135", "downlinkModType": "16QAM", "uplinkModType": "64QAM",'
+            '"CQI": "11", "RI": "4", "numRbs": "1", "RSRP": "0", "RSRQ": "0", "PCI": "", "cid": "268435455"}],'
+            '"operation":"gl", "oid":"DEV2_LTE_SERVING_CELL_INFO","success":true}')
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_LTE_SERVING_CELL_INFO' in data_str:
+                    return 200, DEV2_LTE_SERVING_CELL_INFO
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        cells = client.get_lte_serving_cells()
+
+        self.assertEqual(len(cells), 1)
+        self.assertIsNone(cells[0].pci)
+        # The LTE unset ECI must not hide the same number when it is an NR NCI.
+        self.assertEqual(cells[0].cell_id, 268435455)
+
+    def test_get_lte_serving_cells_lte_unset_cell_id(self) -> None:
+        DEV2_LTE_SERVING_CELL_INFO = (
+            '{"data":[{"networkType": "3", "cellConnectionStatus": "1", "band": "3", "ARFCN": "1300",'
+            '"downBandWidth": "20000", "downFreq": "1815", "downlinkModType": "QPSK", "uplinkModType": "16QAM",'
+            '"CQI": "9", "RI": "1", "numRbs": "8", "RSRP": "-70", "RSRQ": "-6", "PCI": "0", "cid": "268435455"}],'
+            '"operation":"gl", "oid":"DEV2_LTE_SERVING_CELL_INFO","success":true}')
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_LTE_SERVING_CELL_INFO' in data_str:
+                    return 200, DEV2_LTE_SERVING_CELL_INFO
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        cell = client.get_lte_serving_cells()[0]
+
+        self.assertEqual(cell.pci, 0)
+        self.assertIsNone(cell.cell_id)
+
+    def test_get_lte_serving_cells_identity_fallback(self) -> None:
+        RADIO = (
+            '{"data":[{"networkType": "3", "cellConnectionStatus": "1", "band": "3", "ARFCN": "1300",'
+            '"downBandWidth": "20000", "downFreq": "1815", "downlinkModType": "QPSK", "uplinkModType": "16QAM",'
+            '"CQI": "9", "RI": "1", "numRbs": "8", "RSRP": "-70", "RSRQ": "-6"}],'
+            '"operation":"gl", "oid":"DEV2_LTE_SERVING_CELL_INFO","success":true}')
+        requests = []
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_LTE_SERVING_CELL_INFO' in data_str:
+                    requests.append(data_str)
+                    if '"PCI":""' in data_str:
+                        raise ClientError('unknown attribute')
+                    return 200, RADIO
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        cells = client.get_lte_serving_cells()
+
+        self.assertEqual(len(requests), 2)
+        self.assertFalse(client._lte_serving_cell_identity)
+        self.assertEqual(cells[0].band, 3)
+        self.assertIsNone(cells[0].pci)
+        self.assertIsNone(cells[0].cell_id)
+
+        cells = client.get_lte_serving_cells()
+        self.assertEqual(len(requests), 3)
+        self.assertNotIn('"PCI":""', requests[-1])
+        self.assertEqual(cells[0].arfcn, 1300)
+
+    def test_get_lte_serving_cells_identity_timeout(self) -> None:
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_LTE_SERVING_CELL_INFO' in data_str:
+                    raise Timeout('timed out')
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        with self.assertRaises(Timeout):
+            client.get_lte_serving_cells()
+        self.assertIsNone(client._lte_serving_cell_identity)
+
+    def test_get_lte_serving_cells_identity_error_after_support(self) -> None:
+        DEV2_LTE_SERVING_CELL_INFO = (
+            '{"data":[{"networkType": "8", "cellConnectionStatus": "1", "band": "41", "ARFCN": "867326",'
+            '"downBandWidth": "70000", "downFreq": "5135", "downlinkModType": "16QAM", "uplinkModType": "64QAM",'
+            '"CQI": "11", "RI": "4", "numRbs": "1", "RSRP": "0", "RSRQ": "0", "PCI": "541", "cid": "5322932396"}],'
+            '"operation":"gl", "oid":"DEV2_LTE_SERVING_CELL_INFO","success":true}')
+        fail = {'armed': False}
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if 'DEV2_LTE_SERVING_CELL_INFO' in data_str:
+                    if fail['armed']:
+                        raise ClientError('temporary failure')
+                    return 200, DEV2_LTE_SERVING_CELL_INFO
+                raise ClientException()
+
+        client = TPLinkEXClientTest('', '')
+        self.assertEqual(client.get_lte_serving_cells()[0].pci, 541)
+        fail['armed'] = True
+        with self.assertRaises(ClientError):
+            client.get_lte_serving_cells()
+        self.assertTrue(client._lte_serving_cell_identity)
 
     def test_get_lte_serving_cells_empty(self) -> None:
         DEV2_LTE_SERVING_CELL_INFO = (
