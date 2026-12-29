@@ -16,6 +16,7 @@ from tplinkrouterc6u.common.dataclass import (
     IpMacBinding,
     PortModes,
     QoSSettings,
+    AutoUpgrade,
     RebootSchedule,
     RouterPortStatus,
     RouterTime,
@@ -173,6 +174,16 @@ class TplinkC5400XRouter(TplinkBaseRouter):
     def set_parental_control_internet_blocked(self, owner_id: str, blocked: bool) -> None:
         raise NotImplementedError(
             '{} does not support set_parental_control_internet_blocked'.format(type(self).__name__))
+
+    def get_auto_upgrade(self) -> AutoUpgrade:
+        # Inherited from TplinkBaseRouter; firmware?form=auto_upgrade was not confirmed
+        # on these firmwares. C5400X reads installed firmware from form=upgrade.
+        raise NotImplementedError(
+            '{} does not support get_auto_upgrade'.format(type(self).__name__))
+
+    def set_auto_upgrade(self, enable: bool, time: int = None) -> None:
+        raise NotImplementedError(
+            '{} does not support set_auto_upgrade'.format(type(self).__name__))
 
     def supports(self) -> bool:
         # Provider keeps the web-encrypted path for auto-detect; plain passwords go through

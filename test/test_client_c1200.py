@@ -1859,6 +1859,20 @@ class TestTPLinkC5400XLogin(TestCase):
         with self.assertRaises(NotImplementedError):
             c1200.set_parental_control_internet_blocked('0', True)
 
+    def test_auto_upgrade_not_supported(self) -> None:
+        # Inherits TplinkBaseRouter; firmware?form=auto_upgrade was not confirmed here.
+        client = TplinkC5400XRouter('http://192.168.0.1', 'x' * 200)
+        with self.assertRaises(NotImplementedError):
+            client.get_auto_upgrade()
+        with self.assertRaises(NotImplementedError):
+            client.set_auto_upgrade(True, time=3)
+
+        c1200 = TplinkC1200Router('http://192.168.0.1', 'pwd')
+        with self.assertRaises(NotImplementedError):
+            c1200.get_auto_upgrade()
+        with self.assertRaises(NotImplementedError):
+            c1200.set_auto_upgrade(False)
+
     def test_get_encrypted_password_passthrough_for_long_password(self) -> None:
         password = 'x' * 200
         client = TplinkC5400XRouter('http://192.168.0.1', password)

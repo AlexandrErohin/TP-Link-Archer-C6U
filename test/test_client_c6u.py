@@ -109,6 +109,7 @@ class TestTPLinkClient(TestCase):
             stored = {'enable': 'on', 'time': '03:00', 'cycle': 'week', 'day': 'Mon'}
             write_answer = {}
             keep = False
+            drop_after_write = ()
 
             def request(self, path: str, data: str,
                         ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
@@ -121,6 +122,8 @@ class TestTPLinkClient(TestCase):
                 if body.get('operation') == 'write':
                     if not self.keep:
                         self.stored = {k: v for k, v in body.items() if k != 'operation'}
+                        for key in self.drop_after_write:
+                            self.stored.pop(key, None)
                     return self.write_answer
                 raise ClientException()
 
@@ -157,8 +160,15 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientError):
             client.set_reboot_schedule(True, time='04:30')
         # A field only kept from the old form may be dropped by the router
-        client.stored = {'enable': 'on', 'time': '03:00', 'cycle': 'day'}
-        client.set_reboot_schedule(True)
+        client.keep = False
+        client.write_answer = {}
+        client.drop_after_write = ('day',)
+        client.stored = {'enable': 'on', 'time': '03:00', 'cycle': 'week', 'day': 'Mon'}
+        client.set_reboot_schedule(True, cycle='day')
+        client.stored = {'enable': 'on', 'time': '03:00', 'cycle': 'week', 'day': 'Mon'}
+        with self.assertRaises(ClientError):
+            client.set_reboot_schedule(True, day='Tues')
+        client.drop_after_write = ()
 
         client.stored = {}
         schedule = client.get_reboot_schedule()
@@ -224,6 +234,20 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientError):
             client.set_auto_upgrade(True, time=4)
         client.set_auto_upgrade(True)
+
+        # Booleans and fractions are not hours: int(True)==1 and int(3.9)==3
+        client.keep = True
+        client.stored = {'enable': 'on', 'time': True}
+        auto = client.get_auto_upgrade()
+        self.assertIsNone(auto.time)
+        with self.assertRaises(ClientError):
+            client.set_auto_upgrade(True, time=1)
+        client.stored = {'enable': 'on', 'time': 3.9}
+        self.assertIsNone(client.get_auto_upgrade().time)
+        with self.assertRaises(ClientError):
+            client.set_auto_upgrade(True, time=3)
+        client.stored = {'enable': 'on', 'time': '03'}
+        self.assertEqual(client.get_auto_upgrade().time, 3)
 
         client.stored = {}
         auto = client.get_auto_upgrade()

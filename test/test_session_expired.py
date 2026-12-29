@@ -599,3 +599,122 @@ def test_sg_led_write_timeout_is_not_hidden_by_matching_readback():
         with pytest.raises(SessionExpired):
             client.set_led(False)
         assert post.call_count == 1
+
+
+def _reboot_schedule_read(enable='off'):
+    return {'success': True, 'data': {
+        'enable': enable, 'time': '03:00', 'cycle': 'week', 'day': 'Mon'}}
+
+
+def _auto_upgrade_read(enable='off', time='3'):
+    return {'success': True, 'data': {'enable': enable, 'time': time}}
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_reboot_schedule_write_accepts_success_without_data(router_class):
+    client, responses, decrypt = _luci_send(
+        router_class, [_reboot_schedule_read('on'), {'success': True}, _reboot_schedule_read('off')])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        client.set_reboot_schedule(False)
+    assert post.call_count == 3
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_reboot_schedule_write_session_expired_on_readback(router_class):
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _luci_send(
+        router_class, [_reboot_schedule_read('on'), {'success': True}, timeout])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses), \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_reboot_schedule(False)
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_reboot_schedule_write_timeout_is_not_hidden_by_matching_readback(router_class):
+    # The setter first reads the current form, then writes with ignore_errors=True.
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _luci_send(
+        router_class, [_reboot_schedule_read('on'), timeout, _reboot_schedule_read('off')])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_reboot_schedule(False)
+        assert post.call_count == 2
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_auto_upgrade_write_accepts_success_without_data(router_class):
+    client, responses, decrypt = _luci_send(
+        router_class, [{'success': True}, _auto_upgrade_read('on')])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        client.set_auto_upgrade(True)
+    assert post.call_count == 2
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_auto_upgrade_write_session_expired_on_readback(router_class):
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _luci_send(router_class, [{'success': True}, timeout])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses), \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_auto_upgrade(True)
+
+
+@pytest.mark.parametrize('router_class', [TplinkRouter, TplinkRouterV1_11], ids=['aes', 'plain'])
+def test_auto_upgrade_write_timeout_is_not_hidden_by_matching_readback(router_class):
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    client, responses, decrypt = _luci_send(
+        router_class, [timeout, _auto_upgrade_read('on')])
+    with patch('tplinkrouterc6u.client.c6u.post', side_effect=responses) as post, \
+            patch.object(client, '_prepare_data', return_value='prepared'), decrypt:
+        with pytest.raises(SessionExpired):
+            client.set_auto_upgrade(True)
+        assert post.call_count == 1
+
+
+def test_sg_reboot_schedule_write_without_data_block_uses_readback():
+    client = _sg_led_client([_reboot_schedule_read('on'), _reboot_schedule_read('off')])
+    responses = [
+        _json_response({'data': 'encrypted'}),
+        _json_response({'success': True}),
+        _json_response({'data': 'encrypted'}),
+    ]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        client.set_reboot_schedule(False)
+    assert post.call_count == 3
+
+
+def test_sg_reboot_schedule_write_timeout_is_not_hidden_by_matching_readback():
+    client = _sg_led_client([_reboot_schedule_read('on'), _reboot_schedule_read('off')])
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    responses = [
+        _json_response({'data': 'encrypted'}),
+        _json_response(timeout),
+        _json_response({'data': 'encrypted'}),
+    ]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        with pytest.raises(SessionExpired):
+            client.set_reboot_schedule(False)
+        assert post.call_count == 2
+
+
+def test_sg_auto_upgrade_write_without_data_block_uses_readback():
+    client = _sg_led_client([_auto_upgrade_read('on')])
+    responses = [_json_response({'success': True}), _json_response({'data': 'encrypted'})]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        client.set_auto_upgrade(True)
+    assert post.call_count == 2
+
+
+def test_sg_auto_upgrade_write_timeout_is_not_hidden_by_matching_readback():
+    client = _sg_led_client([_auto_upgrade_read('on')])
+    timeout = {'success': False, 'errorcode': 'timeout'}
+    responses = [_json_response(timeout), _json_response({'data': 'encrypted'})]
+    with patch('tplinkrouterc6u.client.sg.post', side_effect=responses) as post:
+        with pytest.raises(SessionExpired):
+            client.set_auto_upgrade(True)
+        assert post.call_count == 1

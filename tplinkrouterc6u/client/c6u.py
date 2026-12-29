@@ -1578,6 +1578,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         The form and its values were checked in the Archer AX72 v2 web UI (firmware 1.11.0):
         ``enable`` on/off, ``time`` HH:MM, ``cycle`` day/week/month, ``day`` Mon, Tues, Wed,
         Thur, Fri, Sat, Sun or 1-28. Missing fields stay ``None``.
+        A non-object reply is treated as missing optional fields.
         ``SessionExpired`` when the session ran out.
         """
         data = self._request_form(self._url_reboot_schedule, 'read')
@@ -1644,7 +1645,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         The form was checked in the Archer AX72 v2 web UI (firmware 1.11.0): ``enable`` on/off and
         ``time`` as the hour. The page shows it only in router mode, when the router reports
-        support for it. Missing fields stay ``None``. ``SessionExpired`` when the session ran out.
+        support for it. Missing fields stay ``None``. A non-object reply is treated as
+        missing optional fields. ``SessionExpired`` when the session ran out.
         """
         data = self._request_form(self._url_auto_upgrade, 'read')
         data = data if isinstance(data, dict) else {}
@@ -1695,9 +1697,18 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
     @staticmethod
     def _auto_upgrade_hour(value) -> int | None:
-        try:
-            hour = int(value)
-        except (TypeError, ValueError):
+        # int() would accept True as 1 and 3.9 as 3, so a requested hour could
+        # appear stored when the firmware sent a boolean or a fraction.
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, int):
+            hour = value
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text.isdigit():
+                return None
+            hour = int(text)
+        else:
             return None
         return hour if 0 <= hour <= 23 else None
 
