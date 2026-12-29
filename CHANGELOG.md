@@ -5,6 +5,7 @@
 ### Added
 
 - Added Archer GE650 v1.0 (firmware 1.3.0 Build 20260331 Rel. 26942(5553)) to supported list
+- **C6U / SG / AX72 / V1_11:** `get_reboot_schedule()` / `set_reboot_schedule()` (System → Reboot → Reboot Schedule) from `admin/reboot?form=set`, the form C5400X already uses. The write is re-read and checked, like `set_led()`. The form and its values (`enable`, `time`, `cycle` day/week/month, `day` Mon, Tues, Wed, Thur, Fri, Sat, Sun or 1-28) were checked in the Archer AX72 v2 web UI (firmware 1.11.0). C5400X / C1200 keep their own implementation.
 
 ## [5.49.0] - 2026-12-28
 
