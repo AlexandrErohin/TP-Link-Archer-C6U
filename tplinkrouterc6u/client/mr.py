@@ -983,14 +983,13 @@ class TPLinkMRClientBase(AbstractRouter):
         Return value:
             return code (int)
         """
-        result = search(r'\$\.ret=(.*);', response_text)
+        result = search(r'\$\.ret=(-?\d+);', response_text)
         if result is None:
             # some firmwares (e.g. Archer MR600 v5 fw 1.7.0) answer with JSON instead,
             # either plain ('{"ret":0}', the JSON RSA key) or embedded in an act
             # response ('[cgi]0\n{"ret":0}[error]0\n' for /cgi/logout)
-            result = search(r'"ret"\s*:\s*"?(\d+)"?', response_text)
+            result = search(r'"ret"\s*:\s*"?(-?\d+)"?', response_text)
         assert result is not None
-        assert result.group(1).isnumeric()
 
         return int(result.group(1))
 
@@ -1080,6 +1079,9 @@ class TPLinkMRClient(TPLinkMRClientBase):
 
         if ret_code == self.HTTP_RET_OK:
             self._token = None
+        elif ret_code < 0:
+            # Callers rely on an exception to learn that the session is still open.
+            raise ClientException(self.ROUTER_NAME + ' - Logout failed. Error code: {}'.format(ret_code))
 
     def send_sms(self, phone_number: str, message: str) -> None:
         if '\r' in phone_number or '\n' in phone_number:
