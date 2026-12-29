@@ -149,6 +149,17 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException):
             client.set_reboot_schedule(True)
 
+        # A requested field that does not read back is not a confirmed write
+        client.stored = {'enable': 'on', 'cycle': 'week', 'day': 'Mon'}
+        with self.assertRaises(ClientError):
+            client.set_reboot_schedule(True, time='04:30')
+        client.stored = {'enable': 'on', 'time': '', 'cycle': 'week', 'day': 'Mon'}
+        with self.assertRaises(ClientError):
+            client.set_reboot_schedule(True, time='04:30')
+        # A field only kept from the old form may be dropped by the router
+        client.stored = {'enable': 'on', 'time': '03:00', 'cycle': 'day'}
+        client.set_reboot_schedule(True)
+
         client.stored = {}
         schedule = client.get_reboot_schedule()
         self.assertIsNone(schedule.enable)
@@ -208,6 +219,11 @@ class TestTPLinkClient(TestCase):
             client.set_auto_upgrade(False)
         with self.assertRaises(ClientException):
             client.set_auto_upgrade(True, time=5)
+
+        client.stored = {'enable': 'on'}
+        with self.assertRaises(ClientError):
+            client.set_auto_upgrade(True, time=4)
+        client.set_auto_upgrade(True)
 
         client.stored = {}
         auto = client.get_auto_upgrade()
