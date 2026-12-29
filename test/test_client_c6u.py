@@ -156,6 +156,64 @@ class TestTPLinkClient(TestCase):
         self.assertIsNone(schedule.cycle)
         self.assertIsNone(schedule.day)
 
+    def test_auto_upgrade(self) -> None:
+        calls = []
+
+        class TPLinkRouterTest(self.router_class):
+            stored = {'enable': 'off', 'time': '3'}
+            write_answer = {}
+            keep = False
+
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path != 'admin/firmware?form=auto_upgrade':
+                    raise ClientException()
+                body = dict(parse_qsl(data))
+                calls.append(body)
+                if body.get('operation') == 'read':
+                    return dict(self.stored)
+                if body.get('operation') == 'write':
+                    if not self.keep:
+                        self.stored = {**self.stored, **{k: v for k, v in body.items() if k != 'operation'}}
+                    return self.write_answer
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        auto = client.get_auto_upgrade()
+        self.assertFalse(auto.enable)
+        self.assertEqual(auto.time, 3)
+
+        client.set_auto_upgrade(True)
+        self.assertEqual(calls[-2], {'operation': 'write', 'enable': 'on'})
+        self.assertEqual(calls[-1], {'operation': 'read'})
+        self.assertTrue(client.get_auto_upgrade().enable)
+
+        client.set_auto_upgrade(True, time=4)
+        self.assertEqual(calls[-2], {'operation': 'write', 'enable': 'on', 'time': '4'})
+        self.assertEqual(client.get_auto_upgrade().time, 4)
+
+        for bad in (24, -1, True, '4'):
+            with self.assertRaises(ValueError):
+                client.set_auto_upgrade(True, time=bad)
+
+        client.write_answer = {'errorcode': 'invalid', 'success': False}
+        with self.assertRaises(ClientError):
+            client.set_auto_upgrade(False)
+
+        # The router answered the write but kept the old values
+        client.write_answer = {}
+        client.stored = {'enable': 'on', 'time': '4'}
+        client.keep = True
+        with self.assertRaises(ClientException):
+            client.set_auto_upgrade(False)
+        with self.assertRaises(ClientException):
+            client.set_auto_upgrade(True, time=5)
+
+        client.stored = {}
+        auto = client.get_auto_upgrade()
+        self.assertIsNone(auto.enable)
+        self.assertIsNone(auto.time)
+
     def test_get_status(self) -> None:
         response_status = '''
 {
