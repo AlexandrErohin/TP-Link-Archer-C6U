@@ -7,7 +7,7 @@ Python library `tplinkrouterc6u`: local-password API clients for TP-Link and Mer
 - Tests: `.venv/bin/python -m pytest` (or `.venv/bin/python -m pytest test/test_client_c6u.py`)
 - Lint: `.venv/bin/python -m flake8 tplinkrouterc6u test --max-line-length=120`
 - System `python` is missing; system `python3` has no pytest. Use the repo `.venv`.
-- CI (`.github/workflows/tests.yml`): `pip install -e .`, `pytest test`, flake8 on Python 3.10–3.15.
+- CI (`.github/workflows/tests.yml` → reusable `.github/workflows/ci.yml`): `python -m build` + `twine check`, then `pip install -e .`, `pytest test`, flake8 on Python 3.10–3.15. CodeQL (`.github/workflows/codeql.yml`). Dependabot for pip and GitHub Actions.
 - Do not commit unless asked.
 
 ## Layout
