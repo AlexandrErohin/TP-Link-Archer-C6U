@@ -38,6 +38,7 @@ from tplinkrouterc6u.common.dataclass import (
     RouterPortStatus,
     QoSSettings,
     SecuritySettings,
+    RebootSchedule,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
@@ -391,6 +392,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
         self._url_led = 'admin/ledgeneral?form=setting'
         self._url_led_night_mode = 'admin/ledpm?form=setting'
+        self._url_reboot_schedule = 'admin/reboot?form=set'
         self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
         self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
@@ -1567,6 +1569,63 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted LED={} but did not store it'.format(enable))
+
+    def get_reboot_schedule(self) -> RebootSchedule:
+        """System → Reboot → Reboot Schedule: on/off, time, every day / week / month and which day.
+
+        The form and its values were checked in the Archer AX72 v2 web UI (firmware 1.11.0):
+        ``enable`` on/off, ``time`` HH:MM, ``cycle`` day/week/month, ``day`` Mon, Tues, Wed,
+        Thur, Fri, Sat, Sun or 1-28. Missing fields stay ``None``.
+        ``SessionExpired`` when the session ran out.
+        """
+        data = self._request_form(self._url_reboot_schedule, 'read')
+        data = data if isinstance(data, dict) else {}
+        return RebootSchedule(
+            enable=self._status_flag(data, 'enable', required=False),
+            time=data.get('time') or None,
+            cycle=data.get('cycle') or None,
+            day=data.get('day') or None,
+        )
+
+    def set_reboot_schedule(self, enable: bool, time: str = None, cycle: str = None, day: str = None) -> None:
+        """Turn the Reboot Schedule on or off or change it, then re-read it.
+
+        What is not given keeps its current value, because the web page sends the whole form.
+        The router applies the schedule only when its time comes from the internet.
+        ``ClientError`` when the write fails or the readback flag is missing or unreadable,
+        ``ClientException`` when a valid stored value does not match, ``SessionExpired`` when
+        the session ran out.
+        """
+        current = self._request_form(self._url_reboot_schedule, 'read')
+        current = current if isinstance(current, dict) else {}
+        values = {'operation': 'write', 'enable': 'on' if enable else 'off'}
+        for key, value in (('time', time), ('cycle', cycle), ('day', day)):
+            value = current.get(key) if value is None else value
+            if value is not None:
+                values[key] = value
+        # Same write handling as set_led(): a successful write may come without a data
+        # block, so the answer is not trusted and the form is re-read.
+        try:
+            answer = self.request(self._url_reboot_schedule, urlencode(values), ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - Reboot schedule write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+        stored = self._request_form(self._url_reboot_schedule, 'read')
+        stored = stored if isinstance(stored, dict) else {}
+        if self._status_flag(stored, 'enable') != enable:
+            raise ClientException(
+                'Router accepted reboot schedule enable={} but did not store it'.format(enable))
+        for key in ('time', 'cycle', 'day'):
+            if key in values and stored.get(key) not in (None, '') and stored.get(key) != values[key]:
+                raise ClientException('Router accepted reboot schedule {}={} but stored {}'.format(
+                    key, values[key], stored.get(key)))
 
     def led_night_mode_status(self) -> bool | None:
         """Whether the LED night schedule is on; ``None`` when the flag is unreadable.
