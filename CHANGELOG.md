@@ -6,6 +6,7 @@
 
 - Added Archer GE650 v1.0 (firmware 1.3.0 Build 20260331 Rel. 26942(5553)) to supported list
 - **C6U / SG / AX72 / V1_11:** `get_reboot_schedule()` / `set_reboot_schedule()` (System → Reboot → Reboot Schedule) from `admin/reboot?form=set`, the form C5400X already uses. The write is re-read and checked, like `set_led()`. The form and its values (`enable`, `time`, `cycle` day/week/month, `day` Mon, Tues, Wed, Thur, Fri, Sat, Sun or 1-28) were checked in the Archer AX72 v2 web UI (firmware 1.11.0). C5400X / C1200 keep their own implementation. ([#333](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/333)).
+- **C6U / SG / AX72 / V1_11:** `get_auto_upgrade()` / `set_auto_upgrade()` (System → Firmware Update → Auto Update) from `admin/firmware?form=auto_upgrade`: on/off and the hour it runs (0-23). New dataclass `AutoUpgrade`. The write is re-read and checked. Checked in the Archer AX72 v2 web UI (firmware 1.11.0). ([#333](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/333)).
 
 ## [5.49.0] - 2026-12-28
 
