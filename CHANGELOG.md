@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **EX:** `get_status()` opens `main/wirelessStat.htm` when `DEV2_ADT_WIFI_CLIENT` returns no data, so HX510 v2.0 firmware 0.19.0 again fills Wi-Fi `signal` and `packets_sent` / `packets_received`. Association-table rates are read first. After that page has returned stats once, a later miss is retried; a timeout or HTTP 5xx on the page does not disable the probe. The session is restored to `networkMap.htm` after the stats page. Verified on HX510 v2.0 firmware 0.19.0. ([#332](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/332)).
 - **EX:** `get_dsl_status()` treats an empty DEV2 line object as missing and falls back to `WAN_DSL_INTF_CFG`. Disabled line records are skipped. After a usable DEV2 line, a later empty answer does not switch readers, and a failed `DEV2_DSL_CHANNEL` read keeps the line metrics. Current rates fall back to a non-PTM channel or the line record when no PTM channel is present. A conclusive DEV2 miss is remembered so later polls skip that object. ([#324](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/324)).
 
 ## [5.49.0] - 2026-12-28

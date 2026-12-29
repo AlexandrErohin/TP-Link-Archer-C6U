@@ -216,7 +216,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | Function | Args | Description | Return |
 |---|---|---|---|
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
-| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
+| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients. EX Wi-Fi `signal` and packet counters come from `DEV2_ADT_WIFI_CLIENT`; some HX510 firmware answers that object only after `main/wirelessStat.htm` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`). On C6U / SG / AX72 / V1_11 / C5400X / C1200, `wan_ipv6_conn_status` for `pppoev6` comes from `wan_ipv6_pppoe`; a `ClientError` on that read leaves the status `None` while the address and `ipv6_site_prefix` stay filled. `ipv6_site_prefix` is still read from `wan_ipv6_dynamic`. `SessionExpired` is raised | [IPv6Status](#IPv6Status) |
 | get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
@@ -367,15 +367,15 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | ipaddr | client ip address | str |
 | ipaddress | client ip address | ipaddress |
 | hostname | client hostname | str |
-| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Wired counters on HX510 are shared across clients and stay unset | int, None |
-| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Wired counters stay unset | int, None |
+| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Some HX510 firmware returns that object only after `main/wirelessStat.htm`. Wired counters on HX510 are shared across clients and stay unset | int, None |
+| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Some HX510 firmware returns that object only after `main/wirelessStat.htm`. Wired counters stay unset | int, None |
 | down_speed | download / receive speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `rx_rate`, for compatibility) | int, None |
 | up_speed | upload / transmit speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `tx_rate`, for compatibility) | int, None |
 | tx_rate | transmit rate in Mbps, except EX (`TPLinkEXClient`): kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV.lastDataDownlinkRate` (router transmit toward the client). Wi-Fi clients only. Several active rows for one MAC keep the higher rate | int, None |
 | rx_rate | receive rate in Mbps, except EX: kbit/s from `lastDataUplinkRate` (client toward the router). Wi-Fi clients only. Several active rows keep the higher rate | int, None |
 | online_time | client online time (seconds). EX: wired clients only, seconds since `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wi-Fi association time is not used | float, None |
 | traffic_usage | total traffic usage (bytes) | int, None |
-| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
+| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Some HX510 firmware returns that object only after `main/wirelessStat.htm`. Wi-Fi clients only | int, None |
 | active | Is active device | bool |
 | ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh and on Deco / Halo this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
@@ -1124,7 +1124,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - EX511 v2.0
 - EX920 v1.0
 - HB810 v2.6
-- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`)
+- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`. Firmware 0.19.0 fills the same Wi-Fi signal and packet counters after `main/wirelessStat.htm`)
 - M8550 v1
 - NE200-Outdoor v1.0
 - NE211-Outdoor v1.0

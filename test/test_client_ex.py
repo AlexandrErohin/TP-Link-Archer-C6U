@@ -462,12 +462,16 @@ class TestTPLinkEXClient(TestCase):
                 if method == 'GET':
                     state.setdefault('pages', []).append(url)
                     if url.endswith('wirelessStat.htm'):
+                        if state.get('page_timeout'):
+                            raise Timeout('page timeout')
+                        if state.get('page_status'):
+                            return state['page_status'], ''
                         state['open'] = True
                     return 200, ''
                 if not data_str:
                     raise ClientException()
                 if '"DEV2_ADT_WIFI_CLIENT"' in data_str:
-                    if state.get('open') and not state.get('degraded'):
+                    if state.get('direct') or (state.get('open') and not state.get('degraded')):
                         return 200, wifi
                     return 200, '{"success":true, "errorcode":0}'
                 if '"DEV2_WIFI_APDEV_ASSOCDEV"' in data_str:
@@ -497,6 +501,17 @@ class TestTPLinkEXClient(TestCase):
         self.assertEqual(wifi.tx_rate, 866000)
         self.assertTrue(client._client_wifi_stats_support)
         self.assertTrue(any(u.endswith('main/wirelessStat.htm') for u in state['pages']))
+        self.assertTrue(state['pages'][-1].endswith('main/networkMap.htm'))
+
+    def test_get_status_wifi_stats_skip_page_when_data_present(self) -> None:
+        state = {'direct': True}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+
+        wifi = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(wifi.signal, -53)
+        self.assertFalse(any(u.endswith('wirelessStat.htm') for u in state.get('pages', [])))
 
     def test_get_status_wifi_stats_page_retry_not_latched_after_it_worked(self) -> None:
         state = {}
@@ -524,6 +539,56 @@ class TestTPLinkEXClient(TestCase):
         state['pages'].clear()
         client.get_status()
         self.assertFalse(any(u.endswith('wirelessStat.htm') for u in state['pages']))
+
+    def test_get_status_wifi_stats_page_http_5xx_does_not_latch_off(self) -> None:
+        state = {'page_status': 503}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+        self.assertEqual(phone.tx_rate, 866000)
+
+        state['page_status'] = None
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+        state['open'] = False
+        state['page_status'] = 503
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+
+        state['page_status'] = None
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+    def test_get_status_wifi_stats_page_timeout_does_not_latch_off(self) -> None:
+        state = {'page_timeout': True}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+
+        state['page_timeout'] = False
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+        state['open'] = False
+        state['page_timeout'] = True
+        status = client.get_status()
+        self.assertTrue(client._client_wifi_stats_support)
+        state['page_timeout'] = False
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
 
     def test_seconds_since_accepts_zulu_and_rejects_garbage(self) -> None:
         self.assertGreater(TPLinkEXClient._seconds_since('2020-01-01T00:00:00Z'), 100_000_000)

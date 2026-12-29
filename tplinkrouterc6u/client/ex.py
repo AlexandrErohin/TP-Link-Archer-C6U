@@ -127,6 +127,8 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # Per-client metrics (signal, packets, rates, wired online time) come from extra
         # objects queried without an attribute filter. A source latches off when the reply
         # has no data block or raises unexpectedly. Timeout / ClientError are retried next poll.
+        # Some HX510 firmware answers DEV2_ADT_WIFI_CLIENT only after wirelessStat.htm;
+        # a transient page GET must not latch that probe off.
         self._client_wifi_stats_support = True
         self._client_wifi_rates_support = True
         self._client_eth_stats_support = True
@@ -768,21 +770,39 @@ class TPLinkEXClient(TPLinkMRClientBase):
         the next poll. An empty list is a valid answer and keeps the probe on.
 
         With `page`, a reply without a data block is retried once after opening that web UI
-        page (page-ACL firmwares). The probe latches off only if the page never helped; once
-        it has worked (`page_key` in _ui_page_proven) a later miss is retried on the next poll.
+        page (page-ACL firmwares). A transient page failure, including HTTP 5xx, leaves the
+        probe enabled. The probe latches off only if the page never helped; once it has
+        worked (`page_key` in _ui_page_proven) a later miss is retried on the next poll.
         """
         if not getattr(self, flag):
             return []
         acts = [self.ActItem(self.ActItem.GL, oid)]
+        page_opened = False
         try:
             _, values = self.req_act(acts)
             data = values[0] if values else None
             if self._act_data_missing(data) and page:
-                self._request_ui_page(page)
-                values = self._refetch_acts(acts)
-                data = values[0] if values else None
-                if not self._act_data_missing(data):
-                    self._ui_page_access_quirk = True
+                # Page GET failures stay retried: 5xx raises ClientException, which the
+                # outer handler would otherwise treat as an unsupported object.
+                try:
+                    self._request_ui_page(page)
+                    page_opened = True
+                    values = self._refetch_acts(acts)
+                    data = values[0] if values else None
+                    if not self._act_data_missing(data):
+                        self._ui_page_access_quirk = True
+                except Exception as e:
+                    if self._logger:
+                        self._logger.debug(
+                            'TplinkRouter - EX - UI page retry (%s) failed, will retry: %s', page, e)
+                    return []
+                finally:
+                    if page_opened:
+                        # wirelessStat.htm switches page-access context; restore the home page.
+                        try:
+                            self._request_ui_page('main/networkMap.htm')
+                        except Exception:
+                            pass
         except (Timeout, RequestsConnectionError, ClientError) as e:
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s probe failed, will retry: %s', oid, e)
