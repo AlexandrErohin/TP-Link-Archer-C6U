@@ -39,6 +39,7 @@ from tplinkrouterc6u.common.dataclass import (
     QoSSettings,
     SecuritySettings,
     RebootSchedule,
+    AutoUpgrade,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
@@ -393,6 +394,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_led = 'admin/ledgeneral?form=setting'
         self._url_led_night_mode = 'admin/ledpm?form=setting'
         self._url_reboot_schedule = 'admin/reboot?form=set'
+        self._url_auto_upgrade = 'admin/firmware?form=auto_upgrade'
         self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
         self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
@@ -1626,6 +1628,65 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             if key in values and stored.get(key) not in (None, '') and stored.get(key) != values[key]:
                 raise ClientException('Router accepted reboot schedule {}={} but stored {}'.format(
                     key, values[key], stored.get(key)))
+
+    def get_auto_upgrade(self) -> AutoUpgrade:
+        """System → Firmware Update → Auto Update: on/off and the hour it runs (0-23, router time).
+
+        The form was checked in the Archer AX72 v2 web UI (firmware 1.11.0): ``enable`` on/off and
+        ``time`` as the hour. The page shows it only in router mode, when the router reports
+        support for it. Missing fields stay ``None``. ``SessionExpired`` when the session ran out.
+        """
+        data = self._request_form(self._url_auto_upgrade, 'read')
+        data = data if isinstance(data, dict) else {}
+        return AutoUpgrade(
+            enable=self._status_flag(data, 'enable', required=False),
+            time=self._auto_upgrade_hour(data.get('time')),
+        )
+
+    def set_auto_upgrade(self, enable: bool, time: int = None) -> None:
+        """Turn firmware Auto Update on or off, and set its hour (0-23) when given, then re-read it.
+
+        The router updates only when its time comes from the internet; the web UI notes that it
+        moves the update to the next day when someone is using the internet at that hour.
+        ``ValueError`` for an hour outside 0-23, ``ClientError`` when the write fails or the
+        readback flag is missing or unreadable, ``ClientException`` when a valid stored value does
+        not match, ``SessionExpired`` when the session ran out.
+        """
+        values = {'operation': 'write', 'enable': 'on' if enable else 'off'}
+        if time is not None:
+            if isinstance(time, bool) or not isinstance(time, int) or not 0 <= time <= 23:
+                raise ValueError('Auto update hour must be 0-23, got {!r}'.format(time))
+            values['time'] = time
+        # Same write handling as set_led(): the write answer is not trusted, the form is re-read.
+        try:
+            answer = self.request(self._url_auto_upgrade, urlencode(values), ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - Auto update write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+        stored = self._request_form(self._url_auto_upgrade, 'read')
+        stored = stored if isinstance(stored, dict) else {}
+        if self._status_flag(stored, 'enable') != enable:
+            raise ClientException(
+                'Router accepted auto update enable={} but did not store it'.format(enable))
+        stored_hour = self._auto_upgrade_hour(stored.get('time'))
+        if time is not None and stored_hour is not None and stored_hour != time:
+            raise ClientException(
+                'Router accepted auto update time={} but stored {}'.format(time, stored_hour))
+
+    @staticmethod
+    def _auto_upgrade_hour(value) -> int | None:
+        try:
+            hour = int(value)
+        except (TypeError, ValueError):
+            return None
+        return hour if 0 <= hour <= 23 else None
 
     def led_night_mode_status(self) -> bool | None:
         """Whether the LED night schedule is on; ``None`` when the flag is unreadable.
