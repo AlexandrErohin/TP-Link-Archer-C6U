@@ -80,11 +80,12 @@ class TestTPLinkMRClient(TestCase):
     def test_logout_negative_ret_keeps_the_token(self) -> None:
         client = TPLinkMRClient('', '')
         client._token = 'token'
-        client.req_act = lambda acts: ('$.ret=-1;', None)  # type: ignore[method-assign]
-        with self.assertRaises(ClientException) as error:
-            client.logout()
-        self.assertIn('Logout failed. Error code: -1', str(error.exception))
-        self.assertEqual(client._token, 'token')
+        for response in ('$.ret=-1;', '{"ret":-1}'):
+            client.req_act = lambda acts, response=response: (response, None)  # type: ignore[method-assign]
+            with self.subTest(response=response), self.assertRaises(ClientException) as error:
+                client.logout()
+            self.assertIn('Logout failed. Error code: -1', str(error.exception))
+            self.assertEqual(client._token, 'token')
 
         client.req_act = lambda acts: ('$.ret=0;', None)  # type: ignore[method-assign]
         client.logout()

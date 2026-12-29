@@ -11,11 +11,8 @@
 
 ### Fixed
 
+- **MR:** a negative return code (`$.ret=-1;` or `{"ret":-1}`) raises `ClientException` with the code. Login previously failed with a bare `AssertionError` that had no message. `logout()` on the MR and MR200 clients raises on a negative code and keeps the session. Seen on Archer MR200 v5 (firmware 1.0.0 0.9.1 v0001.0 Build 220318 Rel.41803n), which answers `/cgi/login` with `-1` while `/cgi/getParm` reports `userSetting=0`. ([#334](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/334)).
 - **EX:** `get_status()` opens `main/wirelessStat.htm` when `DEV2_ADT_WIFI_CLIENT` returns no data, so HX510 v2.0 firmware 0.19.0 again fills Wi-Fi `signal` and `packets_sent` / `packets_received`. Association-table rates are read first. After that page has returned stats once, a later miss is retried; a timeout or HTTP 5xx on the page does not disable the probe. The session is restored to `networkMap.htm` after the stats page. Verified on HX510 v2.0 firmware 0.19.0. ([#332](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/332)).
-
-### Fixed
-
-- **MR:** a negative return code (`$.ret=-1;` or `{"ret":-1}`) raises `ClientException` with the code. Login previously failed with a bare `AssertionError` that had no message. Seen on Archer MR200 v5 (firmware 1.0.0 0.9.1 v0001.0 Build 220318 Rel.41803n), which answers `/cgi/login` with `-1` while `/cgi/getParm` reports `userSetting=0`. ([#334](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/334)).
 
 ## [5.49.0] - 2026-12-28
 

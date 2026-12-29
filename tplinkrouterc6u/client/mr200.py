@@ -80,6 +80,9 @@ class TPLinkMR200Client(TPLinkMRClient):
 
         if ret_code == self.HTTP_RET_OK:
             del self.req.headers["TokenID"]
+        elif ret_code < 0:
+            # Callers rely on an exception to learn that the session is still open.
+            raise ClientException(self.ROUTER_NAME + ' - Logout failed. Error code: {}'.format(ret_code))
 
     def get_lte_status(self) -> LTEStatus:
         status = LTEStatus()

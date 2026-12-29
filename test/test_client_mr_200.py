@@ -1,7 +1,7 @@
 from unittest import main, TestCase
 from unittest.mock import patch, MagicMock
 from requests import Session
-from tplinkrouterc6u import TPLinkMR200Client
+from tplinkrouterc6u import TPLinkMR200Client, ClientException
 
 
 class TestTPLinkMR200Client(TestCase):
@@ -71,6 +71,23 @@ class TestTPLinkMR200Client(TestCase):
         self.assertEqual(status.sms_unread_count, 0)
         self.assertEqual(status.network_type_info, '4G LTE')
         self.assertEqual(status.sim_status_info, 'SIM unlocked. Authentication succeeded.')
+
+    def test_logout_negative_ret_keeps_the_token(self):
+        class FakeResp:
+            def __init__(self, text):
+                self.text = text
+
+        self.obj.req.headers['TokenID'] = 'token'
+        for response in ('$.ret=-1;', '{"ret":-1}'):
+            self.obj.req_act = lambda acts, response=response: (FakeResp(response), None)
+            with self.subTest(response=response), self.assertRaises(ClientException) as error:
+                self.obj.logout()
+            self.assertIn('Logout failed. Error code: -1', str(error.exception))
+            self.assertEqual(self.obj.req.headers['TokenID'], 'token')
+
+        self.obj.req_act = lambda acts: (FakeResp('$.ret=0;'), None)
+        self.obj.logout()
+        self.assertNotIn('TokenID', self.obj.req.headers)
 
 
 if __name__ == '__main__':
