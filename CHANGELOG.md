@@ -6,6 +6,8 @@
 
 - **EX:** `get_dsl_status()` reads the verified `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL` objects, selects the VDSL PTM channel by encapsulation, and maps line-level rates, SNR margin, attenuation, modulation and annex into `DSLStatus`. If the DEV2 line read succeeds without a usable record, the inherited `WAN_DSL_INTF_CFG` reader is tried for legacy EX firmware; explicit line states are preserved. The existing `DSLStatus.uptime` field is not populated by this EX mapping; CRC, FEC and errored-second fields are not added. ([#324](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/324)).
 - Added Archer GE650 v1.0 (firmware 1.3.0 Build 20260331 Rel. 26942(5553)) to supported list
+- **C6U / SG / AX72 / V1_11:** `get_reboot_schedule()` / `set_reboot_schedule()` (System → Reboot → Reboot Schedule) from `admin/reboot?form=set`, the form C5400X already uses. The write is re-read and checked, like `set_led()`. The form and its values (`enable`, `time`, `cycle` day/week/month, `day` Mon, Tues, Wed, Thur, Fri, Sat, Sun or 1-28) were checked in the Archer AX72 v2 web UI (firmware 1.11.0). C5400X / C1200 keep their own implementation. ([#333](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/333)).
+- **C6U / SG / AX72 / V1_11:** `get_auto_upgrade()` / `set_auto_upgrade()` (System → Firmware Update → Auto Update) from `admin/firmware?form=auto_upgrade`: on/off and the hour it runs (0-23). New dataclass `AutoUpgrade`. The write is re-read and checked. Checked in the Archer AX72 v2 web UI (firmware 1.11.0). ([#333](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/333)).
 
 ### Fixed
 

@@ -255,8 +255,10 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_wan_port_speed |   | Internet port Speed & Duplex value (`auto`, `1000F`, …) and the choices the router offers (Archer C5400X) | [WanPortSpeed](#wan_port_speed) |
 | get_qos |   | Whether QoS is on and the total up/download bandwidth it shares out, Mbit/s (C6U / SG / AX72 / V1_11 via `smart_network?form=qos`; C5400X / C1200 via their own forms). `mode` / `bandwidth_mode` stay `None` on the C6U / SG form. A missing or unknown unit leaves that bandwidth `None`. `ClientError` if the form is missing or the reply is unreadable; `SessionExpired` if the session ran out. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [QoSSettings](#qos_settings) |
 | get_firmware_update |   | Installed firmware and, from TP-Link's cloud as the web UI shows it, the newest version and whether it is newer (Archer C5400X). Read only: it never starts the upgrade. Cloud fields stay empty/`None` without WAN or a TP-Link ID (local-only integrations should treat that as expected) | [FirmwareUpdate](#firmware_update) |
-| get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (Archer C5400X) | [RebootSchedule](#reboot_schedule) |
-| set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off (Archer C5400X); what is not given keeps its current value. The router applies it only when its time comes from the internet |   |
+| get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (C6U / SG / AX72 / V1_11 / C5400X / C1200; the form was checked in the Archer AX72 v2 web UI, firmware 1.11.0, and on Archer C5400X; C6U / SG / V1_11 were not confirmed on hardware) | [RebootSchedule](#reboot_schedule) |
+| set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off or change it (same routers as `get_reboot_schedule`); what is not given keeps its current value. Weekdays are sent as the web UI spells them: Mon, Tues, Wed, Thur, Fri, Sat, Sun. The router applies it only when its time comes from the internet |   |
+| get_auto_upgrade |   | Firmware Auto Update: on/off and the hour it runs, 0-23 router time (C6U / SG / AX72 / V1_11; the form was checked in the Archer AX72 v2 web UI, firmware 1.11.0; C6U / SG / V1_11 were not confirmed on hardware). The web UI shows it only in router mode | [AutoUpgrade](#auto_upgrade) |
+| set_auto_upgrade | enable: bool, time: int = None | Turn firmware Auto Update on or off, and set its hour (0-23) when given (same routers as `get_auto_upgrade`). The router applies it only when its time comes from the internet, and moves the update to the next day when someone is using the internet at that hour |   |
 | get_router_time |   | The router clock, its time zone, NTP servers and daylight saving time (Archer C5400X) | [RouterTime](#router_time) |
 | get_system_log |   | How many entries the system log has, per level; never their content, which names clients (Archer C5400X). The list follows the filter chosen on the System Log page | [SystemLog](#system_log) |
 | traffic_monitor_status |   | Is the Traffic Monitor on (Archer C5400X) | bool, None |
@@ -973,7 +975,13 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 | enable | The scheduled reboot is on | bool, None |
 | time | Router time of the reboot, like 03:00 | str, None |
 | cycle | day, week or month | str, None |
-| day | Mon ... Sun when weekly, 1 ... 28 when monthly | str, None |
+| day | Mon, Tues, Wed, Thur, Fri, Sat or Sun when weekly, 1 ... 28 when monthly | str, None |
+
+### <a id="auto_upgrade">AutoUpgrade</a>
+| Field | Description | Type |
+| --- |---|---|
+| enable | Firmware Auto Update is on | bool, None |
+| time | Hour of the update, 0-23 router time | int, None |
 
 ### <a id="router_time">RouterTime</a>
 | Field | Description | Type |
