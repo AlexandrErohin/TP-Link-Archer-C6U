@@ -1079,6 +1079,9 @@ class TPLinkMRClient(TPLinkMRClientBase):
 
         if ret_code == self.HTTP_RET_OK:
             self._token = None
+        elif ret_code < 0:
+            # Callers rely on an exception to learn that the session is still open.
+            raise ClientException(self.ROUTER_NAME + ' - Logout failed. Error code: {}'.format(ret_code))
 
     def send_sms(self, phone_number: str, message: str) -> None:
         if '\r' in phone_number or '\n' in phone_number:
