@@ -134,6 +134,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # firmwares reject unknown attribute names, so a miss must not drop the
         # radio serving-cell fields. Timeout / connection errors stay unlatched.
         self._lte_serving_cell_identity = None
+        # None until DEV2_DSL_LINE returns a usable line record. Some EX firmwares,
+        # including LTE models, have no DSL objects; a conclusive miss latches the
+        # inherited WAN_DSL_INTF_CFG reader. Timeout / ClientError stay unlatched.
+        # After a usable DEV2 line, a later empty answer does not switch readers.
+        self._dsl_dev2_support = None
 
     def supports(self) -> bool:
         try:
@@ -585,6 +590,15 @@ class TPLinkEXClient(TPLinkMRClientBase):
 
         return status
 
+    # TR-181 line objects also carry stack keys; only these fields prove a DSL record.
+    _DSL_LINE_FIELDS = (
+        'linkStatus', 'X_TP_ModulationTypeUsed', 'X_TP_ModulationType', 'X_TP_AnnexType',
+        'upstreamMaxBitRate', 'downstreamMaxBitRate',
+        'upstreamNoiseMargin', 'downstreamNoiseMargin',
+        'upstreamAttenuation', 'downstreamAttenuation',
+        'upstreamCurrRate', 'downstreamCurrRate',
+    )
+
     def get_dsl_status(self) -> DSLStatus:
         """Return DSL line status from the EX-family DEV2 data model.
 
@@ -592,18 +606,31 @@ class TPLinkEXClient(TPLinkMRClientBase):
         The PTM channel is selected by its encapsulation because record order
         is not stable and other EX models may return no DSL records at all.
         """
+        if self._dsl_dev2_support is False:
+            return TPLinkMRClientBase.get_dsl_status(self)
+
         dsl_status = DSLStatus()
         line_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_LINE')])[1]
         line_records = self._to_list(line_values[0] if line_values else None)
-        line = next((item for item in line_records if isinstance(item, dict)), None)
+        line = self._dsl_line_record(line_records)
         if line is None:
+            if self._dsl_dev2_support is True:
+                return dsl_status
             # Some EX firmware exposes DSL only through the inherited WAN object.
             # req_act has already completed successfully here; transport and API
             # failures above are deliberately not converted into a fallback.
+            self._dsl_dev2_support = False
             return TPLinkMRClientBase.get_dsl_status(self)
 
-        channel_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_CHANNEL')])[1]
-        channel_records = self._to_list(channel_values[0] if channel_values else None)
+        self._dsl_dev2_support = True
+        try:
+            channel_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_CHANNEL')])[1]
+            channel_records = self._to_list(channel_values[0] if channel_values else None)
+        except (Timeout, RequestsConnectionError):
+            raise
+        except ClientError:
+            # Line metrics are already known; a missing channel object must not drop them.
+            channel_records = []
 
         def as_int(value):
             if value in (None, ''):
@@ -628,14 +655,51 @@ class TPLinkEXClient(TPLinkMRClientBase):
         dsl_status.upstream_attenuation = as_tenths(line.get('upstreamAttenuation'))
         dsl_status.downstream_attenuation = as_tenths(line.get('downstreamAttenuation'))
 
-        channel = next((item for item in channel_records
-                        if isinstance(item, dict)
-                        and item.get('linkEncapsulationSupported') == 'G.993.2_Annex_K_PTM'), None)
+        channel = self._dsl_rate_channel(channel_records, line)
         if channel is not None:
             dsl_status.upstream_curr_rate = as_int(channel.get('upstreamCurrRate'))
             dsl_status.downstream_curr_rate = as_int(channel.get('downstreamCurrRate'))
 
         return dsl_status
+
+    @classmethod
+    def _dsl_line_record(cls, records: list) -> dict | None:
+        # Prefer a live or down line over a Disabled slot, and ignore empty dicts
+        # so a placeholder object does not hide the inherited WAN reader.
+        pending = None
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            if not any(item.get(field) not in (None, '') for field in cls._DSL_LINE_FIELDS):
+                continue
+            status = item.get('linkStatus')
+            if status == 'Disabled':
+                continue
+            if status in (None, ''):
+                if pending is None:
+                    pending = item
+                continue
+            return item
+        return pending
+
+    @staticmethod
+    def _dsl_rate_channel(channel_records: list, line: dict) -> dict | None:
+        ptm = next((item for item in channel_records
+                    if isinstance(item, dict)
+                    and item.get('linkEncapsulationSupported') == 'G.993.2_Annex_K_PTM'), None)
+        if ptm is not None:
+            return ptm
+        # ADSL and similar EX lines may expose current rates on a non-PTM channel
+        # or on the line record itself.
+        channel = next((item for item in channel_records
+                        if isinstance(item, dict)
+                        and (item.get('upstreamCurrRate') not in (None, '')
+                             or item.get('downstreamCurrRate') not in (None, ''))), None)
+        if channel is not None:
+            return channel
+        if line.get('upstreamCurrRate') not in (None, '') or line.get('downstreamCurrRate') not in (None, ''):
+            return line
+        return None
 
     @staticmethod
     def _metric_int(value) -> int | None:

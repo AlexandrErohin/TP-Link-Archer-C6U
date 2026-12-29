@@ -6,6 +6,7 @@ from ipaddress import IPv4Address
 from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 from tplinkrouterc6u import (
     TPLinkEXClient,
+    TPLinkEXClientGCM,
     TPLinkEXClientGCMOAEP,
     Connection,
     Firmware,
@@ -2958,6 +2959,122 @@ class TestTPLinkEXClient(TestCase):
 
         with self.assertRaises(ClientError):
             client.get_dsl_status()
+
+    def test_get_dsl_status_ex_empty_dict_falls_back_to_legacy_object(self) -> None:
+        class TPLinkEXEmptyDictDSLClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+                self.requests = []
+
+            def req_act(self, acts):
+                oid = acts[0].oid
+                self.requests.append(oid)
+                if oid == 'DEV2_DSL_LINE':
+                    return '', [[{}]]
+                if oid == 'WAN_DSL_INTF_CFG':
+                    return '', [[{
+                        'status': 'Up', 'modulationType': 'VDSL2',
+                        'upstreamCurrRate': '1000', 'downstreamCurrRate': '2000',
+                    }]]
+                raise ClientError('unexpected OID')
+
+        client = TPLinkEXEmptyDictDSLClient()
+        result = client.get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_curr_rate, 1000)
+        self.assertEqual(client.requests, ['DEV2_DSL_LINE', 'WAN_DSL_INTF_CFG'])
+
+    def test_get_dsl_status_ex_skips_disabled_line_record(self) -> None:
+        line = [
+            {'linkStatus': 'Disabled', 'upstreamMaxBitRate': '1'},
+            {'linkStatus': 'Up', 'upstreamMaxBitRate': '18048'},
+        ]
+        result = self._dsl_client(line, []).get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_max_rate, 18048)
+
+    def test_get_dsl_status_ex_channel_error_keeps_line_statistics(self) -> None:
+        class TPLinkEXChannelErrorClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+
+            def req_act(self, acts):
+                if acts[0].oid == 'DEV2_DSL_LINE':
+                    return '', [[{'linkStatus': 'Up', 'upstreamMaxBitRate': '18048'}]]
+                raise ClientError('channel object failure')
+
+        result = TPLinkEXChannelErrorClient().get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_max_rate, 18048)
+        self.assertIsNone(result.upstream_curr_rate)
+
+    def test_get_dsl_status_ex_channel_timeout_propagates(self) -> None:
+        class TPLinkEXChannelTimeoutClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+
+            def req_act(self, acts):
+                if acts[0].oid == 'DEV2_DSL_LINE':
+                    return '', [[{'linkStatus': 'Up'}]]
+                raise Timeout('channel timeout')
+
+        with self.assertRaises(Timeout):
+            TPLinkEXChannelTimeoutClient().get_dsl_status()
+
+    def test_get_dsl_status_ex_non_ptm_channel_rates(self) -> None:
+        line = [{'linkStatus': 'Up', 'X_TP_ModulationTypeUsed': 'ADSL2+'}]
+        channels = [{
+            'linkEncapsulationSupported': 'G.992.3_Annex_K_ATM',
+            'upstreamCurrRate': '800', 'downstreamCurrRate': '8000',
+        }]
+        result = self._dsl_client(line, channels).get_dsl_status()
+
+        self.assertEqual(result.modulation, 'ADSL2+')
+        self.assertEqual(result.upstream_curr_rate, 800)
+        self.assertEqual(result.downstream_curr_rate, 8000)
+
+    def test_get_dsl_status_ex_line_current_rates_fallback(self) -> None:
+        line = [{'linkStatus': 'Up', 'upstreamCurrRate': '111', 'downstreamCurrRate': '222'}]
+        result = self._dsl_client(line, []).get_dsl_status()
+
+        self.assertEqual(result.upstream_curr_rate, 111)
+        self.assertEqual(result.downstream_curr_rate, 222)
+
+    def test_get_dsl_status_ex_latches_missing_dev2_line(self) -> None:
+        client = self._dsl_client([], [])
+        client.get_dsl_status()
+        client.requests.clear()
+        client.get_dsl_status()
+
+        self.assertEqual([request[1] for request in client.requests], ['WAN_DSL_INTF_CFG'])
+
+    def test_get_dsl_status_ex_keeps_dev2_after_success(self) -> None:
+        client = self._dsl_client([{'linkStatus': 'Up'}], [])
+        client.get_dsl_status()
+        client.requests.clear()
+
+        def req_act(acts):
+            oid = acts[0].oid
+            client.requests.append((acts[0].type, oid, acts[0].attrs))
+            if oid == 'DEV2_DSL_LINE':
+                return '', [[]]
+            raise ClientError('unexpected OID')
+
+        client.req_act = req_act
+        result = client.get_dsl_status()
+
+        self.assertIsNone(result.status)
+        self.assertEqual([request[1] for request in client.requests], ['DEV2_DSL_LINE'])
+
+    def test_get_dsl_status_ex_gcm_heirs_keep_dev2_reader(self) -> None:
+        self.assertIs(TPLinkEXClientGCM.get_dsl_status, TPLinkEXClient.get_dsl_status)
+        self.assertIs(TPLinkEXClientGCMOAEP.get_dsl_status, TPLinkEXClient.get_dsl_status)
 
     def test_gcm_oaep_client_uses_oaep_wrapper(self) -> None:
         client = TPLinkEXClientGCMOAEP('http://192.168.0.1', 'password')

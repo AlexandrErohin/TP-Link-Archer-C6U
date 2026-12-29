@@ -299,7 +299,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | delete_sms | sms: [SMS](#sms) | Delete an SMS. EX looks the message up across inbox pages; MR deletes by index |   |
 | get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
 | get_lte_serving_cells | | Get serving cells info for EX series routers (PCI and cell ID when the firmware returns `PCI` / `cid`); for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
-| get_dsl_status | | Get DSL line status: sync rates, SNR margin and attenuation. MR/VR and `TplinkVR1200vRouter` use `WAN_DSL_INTF_CFG`; other EX clients use `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL`, selecting PTM by `linkEncapsulationSupported == 'G.993.2_Annex_K_PTM'`. When an EX `DEV2_DSL_LINE` read succeeds but has no usable line record, the inherited `WAN_DSL_INTF_CFG` reader is tried for legacy EX firmware. A valid line status such as `Down` is not treated as unavailable. CRC, FEC, errored seconds and DSL uptime are not exposed by the current EX mapping | [DSLStatus](#dsl_status) |
+| get_dsl_status | | Get DSL line status: sync rates, SNR margin and attenuation. MR/VR and `TplinkVR1200vRouter` use `WAN_DSL_INTF_CFG`; other EX clients use `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL`, selecting PTM by `linkEncapsulationSupported == 'G.993.2_Annex_K_PTM'`. An empty DEV2 object, a Disabled slot, or a record without DSL fields is not a usable line: the inherited `WAN_DSL_INTF_CFG` reader is tried until a DEV2 line has been seen. After that, a later empty DEV2 answer stays on the DEV2 reader. A valid line status such as `Down` is not treated as unavailable. If no PTM channel is present, current rates come from another channel or the line record when those fields exist. A failed channel read keeps the line metrics; timeout and connection errors are raised. CRC, FEC, errored seconds and DSL uptime are not exposed by the current EX DEV2 mapping; the WAN fallback still fills `uptime` from `X_TP_UpTime` | [DSLStatus](#dsl_status) |
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
 | backup_config | | Download router settings backup as bytes (VR1200v only; call `authorize()` first) | bytes |
@@ -693,15 +693,15 @@ Not all fields are filled by every client:
 | is_up | is the line up | bool |
 | modulation | Example: VDSL2 | str, None |
 | annex | Example: Annex auto | str, None |
-| upstream_curr_rate | current upstream sync rate in kbps | int, None |
-| downstream_curr_rate | current downstream sync rate in kbps | int, None |
+| upstream_curr_rate | current upstream sync rate in kbps. EX DEV2 mapping prefers the PTM channel, then another channel or the line record | int, None |
+| downstream_curr_rate | current downstream sync rate in kbps. EX DEV2 mapping prefers the PTM channel, then another channel or the line record | int, None |
 | upstream_max_rate | maximum attainable upstream rate in kbps | int, None |
 | downstream_max_rate | maximum attainable downstream rate in kbps | int, None |
 | upstream_noise_margin | upstream SNR margin in dB | float, None |
 | downstream_noise_margin | downstream SNR margin in dB | float, None |
 | upstream_attenuation | upstream line attenuation in dB | float, None |
 | downstream_attenuation | downstream line attenuation in dB | float, None |
-| uptime | line uptime as reported by the device (`X_TP_UpTime`) | int, None |
+| uptime | line uptime as reported by the device (`X_TP_UpTime`). EX DEV2 mapping leaves this `None`; MR/VR, `TplinkVR1200vRouter`, and the EX WAN fallback fill it | int, None |
 
 ### <a id="serving_cell">ServingCell</a>
 | Field | Description | Type |

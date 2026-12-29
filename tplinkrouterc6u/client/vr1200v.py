@@ -7,11 +7,12 @@ from requests import Response
 from tplinkrouterc6u.client.ex import TPLinkEXClient
 from tplinkrouterc6u.client.mr import TPLinkMRClientBase
 from tplinkrouterc6u.common.backup import ConfigBackupMixin
+from tplinkrouterc6u.common.dataclass import DSLStatus
 from tplinkrouterc6u.common.exception import ClientException
 
 
 class TplinkVR1200vRouter(ConfigBackupMixin, TPLinkEXClient):
-    def get_dsl_status(self):
+    def get_dsl_status(self) -> DSLStatus:
         """Keep VR1200v on its established WAN_DSL_INTF_CFG DSL reader."""
         return TPLinkMRClientBase.get_dsl_status(self)
 
