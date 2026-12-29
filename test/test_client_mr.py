@@ -71,8 +71,25 @@ class TestTPLinkMRClient(TestCase):
         self.assertEqual(client._parse_ret_val('{"ret":71233}'), 71233)
         # /cgi/logout answer of Archer MR600 v5 fw 1.7.0
         self.assertEqual(client._parse_ret_val('[cgi]0\n{"ret":0}[error]0\n'), 0)
-        with self.assertRaises(AssertionError):
-            client._parse_ret_val('garbage')
+        self.assertEqual(client._parse_ret_val('$.ret=-1;'), -1)
+        self.assertEqual(client._parse_ret_val('{"ret":-1}'), -1)
+        for response in ('garbage', '$.ret=;', '$.ret=abc;'):
+            with self.subTest(response=response), self.assertRaises(AssertionError):
+                client._parse_ret_val(response)
+
+    def test_req_login_negative_ret(self) -> None:
+        # Archer MR200 v5 answers /cgi/login with -1 while /cgi/getParm reports userSetting=0
+        client = TPLinkMRClient('', 'password')
+        client._nn = self._FAKE_NN
+        client._ee = self._FAKE_EE
+        client._seq = 1
+        client._prepare_data = lambda data, is_login: ('s' * 256, 'cipher')  # type: ignore[method-assign]
+
+        for response in ('$.ret=-1;', '{"ret":-1}'):
+            client._request = lambda url, *args, **kwargs: (200, response)  # type: ignore[method-assign]
+            with self.subTest(response=response), self.assertRaises(ClientException) as error:
+                client._req_login()
+            self.assertIn('Login failed. Unknown error code: -1', str(error.exception))
 
     def test_req_login_wrong_password_js_and_json(self) -> None:
         client = TPLinkMRClient('', 'bad')
