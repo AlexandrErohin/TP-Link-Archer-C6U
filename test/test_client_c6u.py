@@ -102,6 +102,60 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(firmware.hardware_version, 'h_version 3.2')
         self.assertEqual(firmware.model, 'TP-Link C6U')
 
+    def test_reboot_schedule(self) -> None:
+        calls = []
+
+        class TPLinkRouterTest(self.router_class):
+            stored = {'enable': 'on', 'time': '03:00', 'cycle': 'week', 'day': 'Mon'}
+            write_answer = {}
+            keep = False
+
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path != 'admin/reboot?form=set':
+                    raise ClientException()
+                body = dict(parse_qsl(data))
+                calls.append(body)
+                if body.get('operation') == 'read':
+                    return dict(self.stored)
+                if body.get('operation') == 'write':
+                    if not self.keep:
+                        self.stored = {k: v for k, v in body.items() if k != 'operation'}
+                    return self.write_answer
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        schedule = client.get_reboot_schedule()
+        self.assertTrue(schedule.enable)
+        self.assertEqual((schedule.time, schedule.cycle, schedule.day), ('03:00', 'week', 'Mon'))
+
+        client.set_reboot_schedule(False)
+        self.assertEqual(calls[-2], {'operation': 'write', 'enable': 'off', 'time': '03:00',
+                                     'cycle': 'week', 'day': 'Mon'})
+        self.assertEqual(calls[-1], {'operation': 'read'})
+
+        # The web UI spells two weekdays its own way (Tues, Thur); they are sent as given
+        client.set_reboot_schedule(True, time='04:30', day='Tues')
+        self.assertEqual(calls[-2], {'operation': 'write', 'enable': 'on', 'time': '04:30',
+                                     'cycle': 'week', 'day': 'Tues'})
+
+        client.write_answer = {'errorcode': 'invalid', 'success': False}
+        with self.assertRaises(ClientError):
+            client.set_reboot_schedule(False)
+
+        # The router answered the write but kept the schedule off
+        client.write_answer = {}
+        client.keep = True
+        with self.assertRaises(ClientException):
+            client.set_reboot_schedule(True)
+
+        client.stored = {}
+        schedule = client.get_reboot_schedule()
+        self.assertIsNone(schedule.enable)
+        self.assertIsNone(schedule.time)
+        self.assertIsNone(schedule.cycle)
+        self.assertIsNone(schedule.day)
+
     def test_get_status(self) -> None:
         response_status = '''
 {
