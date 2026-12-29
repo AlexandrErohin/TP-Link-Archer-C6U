@@ -1594,9 +1594,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
         What is not given keeps its current value, because the web page sends the whole form.
         The router applies the schedule only when its time comes from the internet.
-        ``ClientError`` when the write fails or the readback flag is missing or unreadable,
-        ``ClientException`` when a valid stored value does not match, ``SessionExpired`` when
-        the session ran out.
+        ``ClientError`` when the write fails or the readback flag, or a field that was asked for,
+        is missing or unreadable; ``ClientException`` when a valid stored value does not match;
+        ``SessionExpired`` when the session ran out.
         """
         current = self._request_form(self._url_reboot_schedule, 'read')
         current = current if isinstance(current, dict) else {}
@@ -1624,8 +1624,18 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted reboot schedule enable={} but did not store it'.format(enable))
+        requested = {'time': time, 'cycle': cycle, 'day': day}
         for key in ('time', 'cycle', 'day'):
-            if key in values and stored.get(key) not in (None, '') and stored.get(key) != values[key]:
+            if key not in values:
+                continue
+            if stored.get(key) in (None, ''):
+                # A field the caller asked for must read back; one kept from the old form may be
+                # dropped by the router (``day`` with a daily cycle), so only that one is skipped.
+                if requested[key] is not None:
+                    raise ClientError(
+                        'Reboot schedule {} missing or unreadable after the write'.format(key))
+                continue
+            if stored.get(key) != values[key]:
                 raise ClientException('Router accepted reboot schedule {}={} but stored {}'.format(
                     key, values[key], stored.get(key)))
 
@@ -1649,8 +1659,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         The router updates only when its time comes from the internet; the web UI notes that it
         moves the update to the next day when someone is using the internet at that hour.
         ``ValueError`` for an hour outside 0-23, ``ClientError`` when the write fails or the
-        readback flag is missing or unreadable, ``ClientException`` when a valid stored value does
-        not match, ``SessionExpired`` when the session ran out.
+        readback flag, or the hour when one was given, is missing or unreadable,
+        ``ClientException`` when a valid stored value does not match, ``SessionExpired`` when the
+        session ran out.
         """
         values = {'operation': 'write', 'enable': 'on' if enable else 'off'}
         if time is not None:
@@ -1676,7 +1687,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             raise ClientException(
                 'Router accepted auto update enable={} but did not store it'.format(enable))
         stored_hour = self._auto_upgrade_hour(stored.get('time'))
-        if time is not None and stored_hour is not None and stored_hour != time:
+        if time is not None and stored_hour is None:
+            raise ClientError('Auto update time missing or unreadable after the write')
+        if time is not None and stored_hour != time:
             raise ClientException(
                 'Router accepted auto update time={} but stored {}'.format(time, stored_hour))
 
