@@ -10,6 +10,7 @@ from tplinkrouterc6u import (
     Connection,
     Firmware,
     Status,
+    DSLStatus,
     LTEStatus,
     Device,
     IPv4Reservation,
@@ -2757,6 +2758,206 @@ class TestTPLinkEXClient(TestCase):
 
         client = TPLinkEXClientTest('', '')
         self.assertEqual(client.get_lte_serving_cells(), [])
+
+    @staticmethod
+    def _dsl_client(line, channels, failure=None):
+        class TPLinkEXDSLClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+                self.requests = []
+
+            def req_act(self, acts):
+                oid = acts[0].oid
+                self.requests.append((acts[0].type, oid, acts[0].attrs))
+                if failure is not None:
+                    raise failure
+                if oid == 'DEV2_DSL_LINE':
+                    return '', [line]
+                if oid == 'DEV2_DSL_CHANNEL':
+                    return '', [channels]
+                if oid == 'WAN_DSL_INTF_CFG':
+                    return '', [[]]
+                raise ClientError('unexpected OID')
+
+        return TPLinkEXDSLClient()
+
+    def test_get_dsl_status_ex_vx1800v_fixture(self) -> None:
+        # Sanitised values captured from the verified VX1800v DEV2 model.
+        line = [{
+            'linkStatus': 'Up', 'X_TP_ModulationTypeUsed': 'VDSL2',
+            'X_TP_AnnexType': 'Annex A', 'upstreamMaxBitRate': '18048',
+            'downstreamMaxBitRate': '91323', 'upstreamNoiseMargin': '59',
+            'downstreamNoiseMargin': '25', 'upstreamAttenuation': '1',
+            'downstreamAttenuation': '90',
+        }]
+        channels = [{
+            'linkEncapsulationSupported': 'G.993.2_Annex_K_PTM',
+            'upstreamCurrRate': '18070', 'downstreamCurrRate': '71714',
+        }]
+        client = self._dsl_client(line, channels)
+
+        result = client.get_dsl_status()
+
+        self.assertIsInstance(result, DSLStatus)
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.modulation, 'VDSL2')
+        self.assertEqual(result.annex, 'Annex A')
+        self.assertEqual(result.upstream_curr_rate, 18070)
+        self.assertEqual(result.downstream_curr_rate, 71714)
+        self.assertEqual(result.upstream_max_rate, 18048)
+        self.assertEqual(result.downstream_max_rate, 91323)
+        self.assertEqual(result.upstream_noise_margin, 5.9)
+        self.assertEqual(result.downstream_noise_margin, 2.5)
+        self.assertEqual(result.upstream_attenuation, 0.1)
+        self.assertEqual(result.downstream_attenuation, 9.0)
+        self.assertEqual(client.requests, [
+            (client.ActItem.GL, 'DEV2_DSL_LINE', []),
+            (client.ActItem.GL, 'DEV2_DSL_CHANNEL', []),
+        ])
+
+    def test_get_dsl_status_ex_empty_line(self) -> None:
+        client = self._dsl_client([], [])
+        result = client.get_dsl_status()
+
+        self.assertIsNone(result.status)
+        self.assertIsNone(result.upstream_max_rate)
+        self.assertFalse(result.is_up)
+        self.assertEqual(client.requests, [
+            (client.ActItem.GL, 'DEV2_DSL_LINE', []),
+            (client.ActItem.GL, 'WAN_DSL_INTF_CFG', [
+                'status', 'modulationType', 'X_TP_AnnexType',
+                'upstreamCurrRate', 'downstreamCurrRate',
+                'upstreamMaxRate', 'downstreamMaxRate',
+                'upstreamNoiseMargin', 'downstreamNoiseMargin',
+                'upstreamAttenuation', 'downstreamAttenuation', 'X_TP_UpTime',
+            ]),
+        ])
+
+    def test_get_dsl_status_ex_unsupported_line_object_returns_empty(self) -> None:
+        # A successful EX act with no data is the repository's unsupported-object shape.
+        client = self._dsl_client(None, [])
+
+        result = client.get_dsl_status()
+
+        self.assertIsNone(result.status)
+        self.assertEqual(client.requests, [
+            (client.ActItem.GL, 'DEV2_DSL_LINE', []),
+            (client.ActItem.GL, 'WAN_DSL_INTF_CFG', [
+                'status', 'modulationType', 'X_TP_AnnexType',
+                'upstreamCurrRate', 'downstreamCurrRate',
+                'upstreamMaxRate', 'downstreamMaxRate',
+                'upstreamNoiseMargin', 'downstreamNoiseMargin',
+                'upstreamAttenuation', 'downstreamAttenuation', 'X_TP_UpTime',
+            ]),
+        ])
+
+    def test_get_dsl_status_ex_empty_line_falls_back_to_legacy_object(self) -> None:
+        class TPLinkEXLegacyDSLClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+                self.requests = []
+
+            def req_act(self, acts):
+                oid = acts[0].oid
+                self.requests.append(oid)
+                if oid == 'DEV2_DSL_LINE':
+                    return '', [[]]
+                if oid == 'WAN_DSL_INTF_CFG':
+                    return '', [[{
+                        'status': 'Up', 'modulationType': 'VDSL2',
+                        'upstreamCurrRate': '1000', 'downstreamCurrRate': '2000',
+                    }]]
+                raise ClientError('unexpected OID')
+
+        client = TPLinkEXLegacyDSLClient()
+
+        result = client.get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_curr_rate, 1000)
+        self.assertEqual(client.requests, ['DEV2_DSL_LINE', 'WAN_DSL_INTF_CFG'])
+
+    def test_get_dsl_status_ex_legacy_fallback_error_propagates(self) -> None:
+        class TPLinkEXLegacyErrorClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+
+            def req_act(self, acts):
+                if acts[0].oid == 'DEV2_DSL_LINE':
+                    return '', [[]]
+                raise ClientError('legacy object failure')
+
+        with self.assertRaises(ClientError):
+            TPLinkEXLegacyErrorClient().get_dsl_status()
+
+    def test_get_dsl_status_ex_selects_ptm_channel_in_any_position(self) -> None:
+        channels = [
+            {'linkEncapsulationSupported': 'Other', 'upstreamCurrRate': '1', 'downstreamCurrRate': '2'},
+            {'linkEncapsulationSupported': 'G.993.2_Annex_K_PTM',
+             'upstreamCurrRate': '18070', 'downstreamCurrRate': '71714'},
+        ]
+        result = self._dsl_client([{'linkStatus': 'Up'}], channels).get_dsl_status()
+
+        self.assertEqual(result.upstream_curr_rate, 18070)
+        self.assertEqual(result.downstream_curr_rate, 71714)
+
+    def test_get_dsl_status_ex_missing_ptm_preserves_line_statistics(self) -> None:
+        line = [{'linkStatus': 'Up', 'upstreamMaxBitRate': '18048', 'downstreamNoiseMargin': '25'}]
+        result = self._dsl_client(line, [{'linkEncapsulationSupported': 'Other'}]).get_dsl_status()
+
+        self.assertIsNone(result.upstream_curr_rate)
+        self.assertEqual(result.upstream_max_rate, 18048)
+        self.assertEqual(result.downstream_noise_margin, 2.5)
+
+    def test_get_dsl_status_ex_disconnected_line(self) -> None:
+        line = [{'linkStatus': 'Down', 'X_TP_ModulationType': 'VDSL2',
+                 'upstreamMaxBitRate': '0', 'downstreamMaxBitRate': '43643'}]
+        client = self._dsl_client(line, [])
+        result = client.get_dsl_status()
+
+        self.assertEqual(result.status, 'Down')
+        self.assertEqual(result.modulation, 'VDSL2')
+        self.assertEqual(result.upstream_max_rate, 0)
+        self.assertEqual(result.downstream_max_rate, 43643)
+        self.assertFalse(result.is_up)
+        self.assertEqual([request[1] for request in client.requests], [
+            'DEV2_DSL_LINE', 'DEV2_DSL_CHANNEL',
+        ])
+
+    def test_get_dsl_status_ex_missing_zero_and_malformed_values(self) -> None:
+        line = [{'linkStatus': 'Up', 'upstreamNoiseMargin': '0', 'downstreamAttenuation': '0',
+                 'upstreamMaxBitRate': 'bad', 'downstreamMaxBitRate': ''}]
+        result = self._dsl_client(line, [{'linkEncapsulationSupported': 'G.993.2_Annex_K_PTM',
+                                          'upstreamCurrRate': 'bad', 'downstreamCurrRate': '0'}]).get_dsl_status()
+
+        self.assertEqual(result.upstream_noise_margin, 0.0)
+        self.assertEqual(result.downstream_attenuation, 0.0)
+        self.assertIsNone(result.upstream_max_rate)
+        self.assertIsNone(result.downstream_max_rate)
+        self.assertIsNone(result.upstream_curr_rate)
+        self.assertEqual(result.downstream_curr_rate, 0)
+
+    def test_get_dsl_status_ex_modulation_fallback(self) -> None:
+        line = [{'X_TP_ModulationTypeUsed': '', 'X_TP_ModulationType': 'VDSL2'}]
+        result = self._dsl_client(line, []).get_dsl_status()
+
+        self.assertEqual(result.modulation, 'VDSL2')
+
+    def test_get_dsl_status_ex_transport_failure_propagates(self) -> None:
+        failure = RequestsConnectionError('offline test')
+        client = self._dsl_client([], [], failure=failure)
+
+        with self.assertRaises(RequestsConnectionError):
+            client.get_dsl_status()
+
+    def test_get_dsl_status_ex_api_error_propagates(self) -> None:
+        client = self._dsl_client([], [], failure=ClientError('unsupported object'))
+
+        with self.assertRaises(ClientError):
+            client.get_dsl_status()
 
     def test_gcm_oaep_client_uses_oaep_wrapper(self) -> None:
         client = TPLinkEXClientGCMOAEP('http://192.168.0.1', 'password')

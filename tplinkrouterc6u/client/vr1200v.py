@@ -5,11 +5,16 @@ from hashlib import md5
 from time import sleep
 from requests import Response
 from tplinkrouterc6u.client.ex import TPLinkEXClient
+from tplinkrouterc6u.client.mr import TPLinkMRClientBase
 from tplinkrouterc6u.common.backup import ConfigBackupMixin
 from tplinkrouterc6u.common.exception import ClientException
 
 
 class TplinkVR1200vRouter(ConfigBackupMixin, TPLinkEXClient):
+    def get_dsl_status(self):
+        """Keep VR1200v on its established WAN_DSL_INTF_CFG DSL reader."""
+        return TPLinkMRClientBase.get_dsl_status(self)
+
     def authorize(self) -> None:
         if self._token is not None and self._authorized_at >= (datetime.now() - timedelta(seconds=3)):
             return

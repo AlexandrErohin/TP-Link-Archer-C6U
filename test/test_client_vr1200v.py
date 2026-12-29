@@ -2,11 +2,40 @@ from unittest import TestCase, main
 from unittest.mock import Mock
 
 from tplinkrouterc6u.client.vr1200v import TplinkVR1200vRouter
-from tplinkrouterc6u.common.dataclass import Firmware
+from tplinkrouterc6u.common.dataclass import DSLStatus, Firmware
 from tplinkrouterc6u.common.exception import ClientException
 
 
 class TestTplinkVR1200vBackup(TestCase):
+
+    def test_get_dsl_status_keeps_legacy_wan_object(self) -> None:
+        class TplinkVR1200vRouterTest(TplinkVR1200vRouter):
+            def __init__(self):
+                super().__init__('http://192.168.1.1', 'password')
+                self.requests = []
+
+            def req_act(self, acts):
+                self.requests.append((acts[0].type, acts[0].oid, acts[0].attrs))
+                return '', [[{
+                    'status': 'Up', 'modulationType': 'VDSL2',
+                    'upstreamCurrRate': '1000', 'downstreamCurrRate': '2000',
+                }]]
+
+        client = TplinkVR1200vRouterTest()
+
+        result = client.get_dsl_status()
+
+        self.assertIsInstance(result, DSLStatus)
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_curr_rate, 1000)
+        self.assertEqual(result.downstream_curr_rate, 2000)
+        self.assertEqual(client.requests, [(client.ActItem.GL, 'WAN_DSL_INTF_CFG', [
+            'status', 'modulationType', 'X_TP_AnnexType',
+            'upstreamCurrRate', 'downstreamCurrRate',
+            'upstreamMaxRate', 'downstreamMaxRate',
+            'upstreamNoiseMargin', 'downstreamNoiseMargin',
+            'upstreamAttenuation', 'downstreamAttenuation', 'X_TP_UpTime',
+        ])])
 
     def _client(self, firmware: Firmware):
         class TplinkVR1200vRouterTest(TplinkVR1200vRouter):

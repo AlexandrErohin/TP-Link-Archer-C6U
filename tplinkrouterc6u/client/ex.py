@@ -19,6 +19,7 @@ from tplinkrouterc6u.common.dataclass import (
     SMS,
     ServingCell,
     VPNStatus,
+    DSLStatus,
     MeshNode,
     MeshApClients,
 )
@@ -583,6 +584,58 @@ class TPLinkEXClient(TPLinkMRClientBase):
         )
 
         return status
+
+    def get_dsl_status(self) -> DSLStatus:
+        """Return DSL line status from the EX-family DEV2 data model.
+
+        EX DSL-capable firmware exposes line and channel records separately.
+        The PTM channel is selected by its encapsulation because record order
+        is not stable and other EX models may return no DSL records at all.
+        """
+        dsl_status = DSLStatus()
+        line_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_LINE')])[1]
+        line_records = self._to_list(line_values[0] if line_values else None)
+        line = next((item for item in line_records if isinstance(item, dict)), None)
+        if line is None:
+            # Some EX firmware exposes DSL only through the inherited WAN object.
+            # req_act has already completed successfully here; transport and API
+            # failures above are deliberately not converted into a fallback.
+            return TPLinkMRClientBase.get_dsl_status(self)
+
+        channel_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_CHANNEL')])[1]
+        channel_records = self._to_list(channel_values[0] if channel_values else None)
+
+        def as_int(value):
+            if value in (None, ''):
+                return None
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+
+        def as_tenths(value):
+            number = as_int(value)
+            return number / 10 if number is not None else None
+
+        dsl_status.status = line.get('linkStatus') or None
+        dsl_status.modulation = (line.get('X_TP_ModulationTypeUsed')
+                                 or line.get('X_TP_ModulationType') or None)
+        dsl_status.annex = line.get('X_TP_AnnexType') or None
+        dsl_status.upstream_max_rate = as_int(line.get('upstreamMaxBitRate'))
+        dsl_status.downstream_max_rate = as_int(line.get('downstreamMaxBitRate'))
+        dsl_status.upstream_noise_margin = as_tenths(line.get('upstreamNoiseMargin'))
+        dsl_status.downstream_noise_margin = as_tenths(line.get('downstreamNoiseMargin'))
+        dsl_status.upstream_attenuation = as_tenths(line.get('upstreamAttenuation'))
+        dsl_status.downstream_attenuation = as_tenths(line.get('downstreamAttenuation'))
+
+        channel = next((item for item in channel_records
+                        if isinstance(item, dict)
+                        and item.get('linkEncapsulationSupported') == 'G.993.2_Annex_K_PTM'), None)
+        if channel is not None:
+            dsl_status.upstream_curr_rate = as_int(channel.get('upstreamCurrRate'))
+            dsl_status.downstream_curr_rate = as_int(channel.get('downstreamCurrRate'))
+
+        return dsl_status
 
     @staticmethod
     def _metric_int(value) -> int | None:
