@@ -759,17 +759,30 @@ class TPLinkEXClient(TPLinkMRClientBase):
             return None
         return by_mac.get(self._client_mac_key(item.get('MACAddress')))
 
-    def _probe_client_list(self, flag: str, oid: str) -> list:
+    def _probe_client_list(self, flag: str, oid: str, page: str | None = None,
+                           page_key: str | None = None) -> list:
         """Optional probe of one object used only for per-client metrics.
 
         Latches off (until restart) on an unexpected exception or a reply without a data
         block. A timeout, connection error or ClientError stays enabled and is retried on
         the next poll. An empty list is a valid answer and keeps the probe on.
+
+        With `page`, a reply without a data block is retried once after opening that web UI
+        page (page-ACL firmwares). The probe latches off only if the page never helped; once
+        it has worked (`page_key` in _ui_page_proven) a later miss is retried on the next poll.
         """
         if not getattr(self, flag):
             return []
+        acts = [self.ActItem(self.ActItem.GL, oid)]
         try:
-            _, values = self.req_act([self.ActItem(self.ActItem.GL, oid)])
+            _, values = self.req_act(acts)
+            data = values[0] if values else None
+            if self._act_data_missing(data) and page:
+                self._request_ui_page(page)
+                values = self._refetch_acts(acts)
+                data = values[0] if values else None
+                if not self._act_data_missing(data):
+                    self._ui_page_access_quirk = True
         except (Timeout, RequestsConnectionError, ClientError) as e:
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s probe failed, will retry: %s', oid, e)
@@ -779,12 +792,14 @@ class TPLinkEXClient(TPLinkMRClientBase):
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s not available: %s', oid, e)
             return []
-        data = values[0] if values else None
         if self._act_data_missing(data):
-            setattr(self, flag, False)
+            if not (page and page_key in self._ui_page_proven):
+                setattr(self, flag, False)
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s not available: no data', oid)
             return []
+        if page and page_key:
+            self._ui_page_proven.add(page_key)
         return self._to_list(data)
 
     def _metric_source_rows(self, flag: str, oid: str, reuse: bool, rows: list | None) -> list:
@@ -842,9 +857,6 @@ class TPLinkEXClient(TPLinkMRClientBase):
             if key:
                 by_mac[key] = device
 
-        # Wi-Fi clients: signal (already in dBm) and packet counters (Wireless > Statistics).
-        self._apply_wifi_client_stats(by_mac, self._probe_client_list(
-            '_client_wifi_stats_support', 'DEV2_ADT_WIFI_CLIENT'))
         # Link rates in kbit/s (router TX = downlink toward the client). associationTime is
         # not used for Wi-Fi: it is not stable for those clients.
         self._apply_wifi_rates(by_mac, self._metric_source_rows(
@@ -853,6 +865,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # they are shared (nearly identical for most clients, and they move together).
         self._apply_wired_online_time(by_mac, self._metric_source_rows(
             '_client_eth_stats_support', 'DEV2_WIFI_APDEV_ETHASSOCDEV', reuse_assoc, eth_rows))
+        # Read last: opening wirelessStat.htm switches the page-access context.
+        # Wi-Fi clients: signal (already in dBm) and packet counters (Wireless > Statistics).
+        self._apply_wifi_client_stats(by_mac, self._probe_client_list(
+            '_client_wifi_stats_support', 'DEV2_ADT_WIFI_CLIENT',
+            page='main/wirelessStat.htm', page_key='wifi_stats'))
 
     def get_ipv4_reservations(self) -> [IPv4Reservation]:
         acts = [
