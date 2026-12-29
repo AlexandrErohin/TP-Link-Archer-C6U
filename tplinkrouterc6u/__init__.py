@@ -86,6 +86,7 @@ from tplinkrouterc6u.common.dataclass import (
     IpMacBinding,
     FirmwareUpdate,
     RebootSchedule,
+    AutoUpgrade,
     RouterTime,
     SystemLog,
 )
