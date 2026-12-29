@@ -1142,6 +1142,12 @@ class RebootSchedule:
 
 
 @dataclass
+class AutoUpgrade:
+    enable: bool | None = None
+    time: int | None = None
+
+
+@dataclass
 class RouterTime:
     time: datetime | None = None
     read_at: datetime | None = None
