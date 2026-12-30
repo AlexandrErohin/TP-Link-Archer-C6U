@@ -1,6 +1,7 @@
 from logging import Logger
 from urllib import parse
 from collections import defaultdict
+from decimal import Decimal
 import json
 import re
 import requests
@@ -10,7 +11,7 @@ from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac
 from tplinkrouterc6u.common.package_enum import Connection
 from tplinkrouterc6u.common.exception import ClientException
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
-from tplinkrouterc6u.common.dataclass import Firmware, Status, IPv4Status, IPv6Status, IPv4Reservation
+from tplinkrouterc6u.common.dataclass import Firmware, Status, IPv4Status, IPv6Status, IPv4Reservation, LTEStatus
 from tplinkrouterc6u.common.dataclass import (
     IPv4DHCPLease, Device, VPNStatus, BlockedDevice, AccessControlStatus,
     MeshNode, MeshApClients, MeshClient,
@@ -64,6 +65,14 @@ class RouterConstants:
         '9': 'Connected'
     }
 
+    # Archer MR515 LTE traffic-statistics block. Other C80-family models omit it.
+    LTE_TRAFFIC_REQUEST = '139|1,0,0'
+    LTE_LINK_REQUEST = '140|1,0,0'
+    LTE_WAN_REQUEST = '143|1,0,0'
+    LTE_PROFILE_REQUEST = '144|1,0,0'
+    LTE_CELL_REQUEST = '151|1,0,0'
+    LTE_MOBILE_REQUEST = '153|1,0,0'
+
     ADDR_TYPE_MAP_IPV6 = {
         '0': "Unknown",
         '1': 'DHCPv6'
@@ -110,6 +119,8 @@ class TplinkC80Router(AbstractRouter):
         self._ipv6_support = True
         self._easymesh = True
         self._plain_data = False
+        # None until the first LTE traffic-block probe; False after a conclusive miss.
+        self._lte_support = None
 
     @staticmethod
     def _build_ssl_context(verify_ssl: bool):
@@ -523,6 +534,111 @@ class TplinkC80Router(AbstractRouter):
         vpn_status.pptpvpn_enable = self._extract_value(data_blocks["22|1,0,0"], "linkType ") == '4'
 
         return vpn_status
+
+    @staticmethod
+    def _lte_int(value: str | None) -> int | None:
+        if value is None:
+            return None
+        try:
+            return int(Decimal(value))
+        except (ValueError, ArithmeticError):
+            return None
+
+    @staticmethod
+    def _lte_bool(value: str | None) -> bool | None:
+        parsed = TplinkC80Router._lte_int(value)
+        return bool(parsed) if parsed in (0, 1) else None
+
+    @staticmethod
+    def _lte_cell_value(values: dict[str, str], field: str, index: int = 1) -> int | None:
+        indexed = values.get(f'{field} {index}')
+        if indexed is not None:
+            return TplinkC80Router._lte_int(indexed)
+        # Some firmware revisions flatten the same indexed field with a prefix.
+        for key, value in values.items():
+            if key.endswith(f' {field} {index}'):
+                return TplinkC80Router._lte_int(value)
+        direct = values.get(field)
+        return TplinkC80Router._lte_int(direct)
+
+    @staticmethod
+    def _lte_field_value(values: dict[str, str], field: str) -> str | None:
+        if field in values:
+            return values[field]
+        return next((value for key, value in values.items()
+                     if key.endswith(f' {field}')), None)
+
+    @staticmethod
+    def _lte_connect_status(mobile_status: int | None) -> int | None:
+        # On MR515, block 153 status uses 2 for connected. Integrations treat
+        # connect_status == 1 as online, same as Deco.
+        if mobile_status is None:
+            return None
+        return 1 if mobile_status == 2 else 0
+
+    def get_lte_status(self) -> LTEStatus:
+        """Read LTE status from Archer MR515 data blocks.
+
+        C80 / C24 / TL-WR844N have no LTE traffic block. A missing block raises
+        ``NotImplementedError`` so callers that probe with ``hasattr`` can skip
+        LTE. After a successful read, a later empty block is treated as a
+        transient miss and raises ``ClientException``.
+        """
+        if self._lte_support is False:
+            raise NotImplementedError(f'{type(self).__name__} does not support get_lte_status')
+
+        requests = {
+            'traffic': RouterConstants.LTE_TRAFFIC_REQUEST,
+            'link': RouterConstants.LTE_LINK_REQUEST,
+            'wan': RouterConstants.LTE_WAN_REQUEST,
+            'profile': RouterConstants.LTE_PROFILE_REQUEST,
+            'cell': RouterConstants.LTE_CELL_REQUEST,
+            'mobile': RouterConstants.LTE_MOBILE_REQUEST,
+        }
+        data_blocks = self._return_data_block('#'.join(requests.values()))
+
+        def block(name: str) -> dict[str, str]:
+            return self._parse_last_values_from_block(data_blocks.get(requests[name], []))
+
+        traffic = block('traffic')
+        if not traffic:
+            if self._lte_support is True:
+                raise ClientException(f'{type(self).__name__} - LTE traffic block is missing')
+            self._lte_support = False
+            raise NotImplementedError(f'{type(self).__name__} does not support get_lte_status')
+        self._lte_support = True
+
+        link = block('link')
+        wan = block('wan')
+        profile = block('profile')
+        cell = block('cell')
+        mobile = block('mobile')
+
+        field = self._lte_field_value
+        mobile_status = self._lte_int(field(mobile, 'status'))
+
+        return LTEStatus(
+            enable=self._lte_int(field(wan, 'dataSwitchStatus')),
+            connect_status=self._lte_connect_status(mobile_status),
+            network_type=self._lte_int(field(link, 'networkType')),
+            sim_status=self._lte_int(field(link, 'simStatus')),
+            total_statistics=self._lte_int(field(traffic, 'totalStatistics')),
+            # Live rates are already bytes per second on this firmware.
+            cur_rx_speed=self._lte_int(field(traffic, 'curRxSpeed')),
+            cur_tx_speed=self._lte_int(field(traffic, 'curTxSpeed')),
+            data_limit=self._lte_int(field(traffic, 'limitation')),
+            enable_data_limit=self._lte_bool(field(traffic, 'enableDataLimit')),
+            warning_percent=self._lte_int(field(traffic, 'warningPercent')),
+            enable_payment_day=self._lte_bool(field(traffic, 'enablePaymentDay')),
+            payment_day=self._lte_int(field(traffic, 'paymentDay')),
+            adjust_statistics=self._lte_int(field(traffic, 'adjustStatistics')),
+            sig_level=self._lte_int(field(link, 'signalStrength')),
+            rsrp=self._lte_cell_value(cell, 'RSRP', index=1),
+            rsrq=self._lte_cell_value(cell, 'RSRQ', index=1),
+            # SNR is the firmware integer as reported (no extra scaling).
+            snr=self._lte_cell_value(cell, 'SNR', index=1),
+            isp_name=field(profile, 'ispName'),
+        )
 
     def get_mesh_nodes(self) -> list[MeshNode]:
         """EasyMesh agents reported by this router (Archer C80 / C24).

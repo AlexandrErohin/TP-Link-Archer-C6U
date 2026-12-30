@@ -48,8 +48,7 @@ from tplinkrouterc6u import (
     TPLinkEAP115Client,
     TPLinkCPE210Client,
     TPLinkSG108EClient,
-    TplinkC80Router,
-    TplinkMR515Router,  # Archer MR515 (C80 protocol + LTE)
+    TplinkC80Router,  # C80 / C24 / TL-WR844N / Archer MR515
     TplinkWDRRouter,
     TPLinkC50Client,
     TPLinkWR841NClient,
@@ -299,7 +298,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_sms | | Get SMS messages for LTE routers. EX reads every inbox page after selecting page 1; MR returns the first page | [[SMS]](#sms) |
 | set_sms_read | sms: [SMS](#sms) | Mark an SMS as read. EX looks the message up across inbox pages; MR sets the message by index |   |
 | delete_sms | sms: [SMS](#sms) | Delete an SMS. EX looks the message up across inbox pages; MR deletes by index |   |
-| get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
+| get_lte_status | | Get LTE info for LTE routers. On `TplinkC80Router` this reads Archer MR515 data blocks; C80 / C24 / TL-WR844N raise `NotImplementedError` | [LTEStatus](#lte_status)  |
 | get_lte_serving_cells | | Get serving cells info for EX series routers (PCI and cell ID when the firmware returns `PCI` / `cid`); for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
 | get_dsl_status | | Get DSL line status: sync rates, SNR margin and attenuation. MR/VR and `TplinkVR1200vRouter` use `WAN_DSL_INTF_CFG`; other EX clients use `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL`, selecting PTM by `linkEncapsulationSupported == 'G.993.2_Annex_K_PTM'`. An empty DEV2 object, a Disabled slot, or a record without DSL fields is not a usable line: the inherited `WAN_DSL_INTF_CFG` reader is tried until a DEV2 line has been seen. After that, a later empty DEV2 answer stays on the DEV2 reader. A valid line status such as `Down` is not treated as unavailable. If no PTM channel is present, current rates come from another channel or the line record when those fields exist. A failed channel read keeps the line metrics; timeout and connection errors are raised. CRC, FEC, errored seconds and DSL uptime are not exposed by the current EX DEV2 mapping; the WAN fallback still fills `uptime` from `X_TP_UpTime` | [DSLStatus](#dsl_status) |
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
@@ -355,7 +354,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | mem_usage | Memory usage in percentage between 0 and 1 | float, None |
 | cpu_usage | CPU usage in percentage between 0 and 1 | float, None |
 | conn_type | Connection type | str, None |
-| internet_status | Internet / WAN link state (`connected`, `poor_connected`, `disconnected`, `connecting`, …); C6U/LuCI from Network Map `admin/status?form=internet`; C80/C24/MR515 from WAN `internetDnsDetect` (`connected`/`disconnected`); MR/VR from enabled `WAN_IP_CONN.connectionStatus` (lowercased); EX from `DEV2_ADT_WAN.connStatusV4` (lowercased) | str, None |
+| internet_status | Internet / WAN link state (`connected`, `poor_connected`, `disconnected`, `connecting`, …); C6U/LuCI from Network Map `admin/status?form=internet`; C80-style (`TplinkC80Router`, including Archer MR515) from WAN `internetDnsDetect` (`connected`/`disconnected`); MR/VR from enabled `WAN_IP_CONN.connectionStatus` (lowercased); EX from `DEV2_ADT_WAN.connStatusV4` (lowercased) | str, None |
 | clients_down_speed | What current `devices` receive, bytes/s (Archer C5400X, Traffic Monitor list; orphan/stale MAC rows are ignored). Includes traffic between local clients, so it is not exactly the internet speed | int, None |
 | clients_up_speed | What current `devices` send, bytes/s, counted the same way as clients_down_speed | int, None |
 | devices | List of all connected devices | list[[Device](#device)] |
@@ -665,7 +664,7 @@ Not all fields are filled by every client:
 | Field | Description | Type |
 | --- |---|---|
 | enable | is enabled | int |
-| connect_status | connect status (`1` = connected on Deco/MR515; MR/EX pass the firmware value) | int |
+| connect_status | connect status (`1` = connected on Deco and Archer MR515 via `TplinkC80Router`; MR/EX pass the firmware value) | int |
 | network_type | network type | int |
 | network_type_info | Example: 4G LTE  | str |
 | sim_status | sim status | int |
@@ -673,12 +672,12 @@ Not all fields are filled by every client:
 | total_statistics | total statistics in bytes | int |
 | cur_rx_speed | current download speed in bytes per second  | int |
 | cur_tx_speed | current upload speed in bytes per second  | int |
-| data_limit | data limit in bytes (MR515; `None` on other clients) | int, None |
-| enable_data_limit | whether the data limit is enabled (MR515) | bool, None |
-| warning_percent | warning threshold percent for the data limit (MR515) | int, None |
-| enable_payment_day | whether billing-day reset is enabled (MR515) | bool, None |
-| payment_day | day of month for traffic reset, 1–31 (MR515) | int, None |
-| adjust_statistics | manual traffic adjustment in bytes (MR515) | int, None |
+| data_limit | data limit in bytes (Archer MR515 via `TplinkC80Router`; `None` on other clients) | int, None |
+| enable_data_limit | whether the data limit is enabled (Archer MR515 via `TplinkC80Router`) | bool, None |
+| warning_percent | warning threshold percent for the data limit (Archer MR515 via `TplinkC80Router`) | int, None |
+| enable_payment_day | whether billing-day reset is enabled (Archer MR515 via `TplinkC80Router`) | bool, None |
+| payment_day | day of month for traffic reset, 1–31 (Archer MR515 via `TplinkC80Router`) | int, None |
+| adjust_statistics | manual traffic adjustment in bytes (Archer MR515 via `TplinkC80Router`) | int, None |
 | sms_unread_count | sms unread amount  | int |
 | sig_level | signal level  | int |
 | rsrp | RSRP  | int |

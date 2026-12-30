@@ -2,7 +2,7 @@ from unittest import main, TestCase
 from unittest.mock import patch
 from ipaddress import IPv4Address, IPv6Address
 from macaddress import EUI48
-from tplinkrouterc6u.common.dataclass import Firmware, Status, Device
+from tplinkrouterc6u.common.dataclass import Firmware, Status, Device, LTEStatus
 from tplinkrouterc6u.common.dataclass import IPv4Status, IPv6Status, IPv4Reservation, IPv4DHCPLease, VPNStatus
 from tplinkrouterc6u import Connection, ClientException
 from tplinkrouterc6u.client.c80 import TplinkC80Router, RouterConstants
@@ -1221,6 +1221,137 @@ class TestTplinkC80Mesh(TestCase):
         self.assertEqual(nodes[0].role, 'satellite_router')
         self.assertEqual(nodes[0].name, 'Study')
         self.assertEqual(nodes[1].name, 'TV Room')
+
+    def test_get_lte_status_parses_verified_traffic_and_limit_fields(self) -> None:
+        blocks = {
+            '139|1,0,0': [
+                'totalStatistics 634031807641.0000',
+                'limitation 644245094400',
+                'curTxSpeed 1379',
+                'curRxSpeed 1481',
+                'enableDataLimit 0',
+                'enablePaymentDay 1',
+                'warningPercent 1',
+                'paymentDay 29',
+                'adjustStatistics 0',
+            ],
+        }
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block', return_value=blocks):
+            status = client.get_lte_status()
+
+        self.assertIsInstance(status, LTEStatus)
+        self.assertEqual(status.total_statistics, 634031807641)
+        self.assertEqual(status.cur_rx_speed, 1481)
+        self.assertEqual(status.cur_tx_speed, 1379)
+        self.assertEqual(status.data_limit, 644245094400)
+        self.assertIs(status.enable_data_limit, False)
+        self.assertEqual(status.warning_percent, 1)
+        self.assertIs(status.enable_payment_day, True)
+        self.assertEqual(status.payment_day, 29)
+        self.assertEqual(status.adjust_statistics, 0)
+
+    def test_get_lte_status_parses_link_cell_mobile_and_profile(self) -> None:
+        blocks = {
+            '139|1,0,0': ['totalStatistics 10.0000', 'curRxSpeed 1', 'curTxSpeed 2'],
+            '140|1,0,0': [
+                'networkType 3',
+                'simStatus 5',
+                'signalStrength 3',
+            ],
+            '143|1,0,0': ['dataSwitchStatus 1'],
+            '144|1,0,0': ['ispName ExampleISP'],
+            '151|1,0,0': [
+                'RSRP 1 -95',
+                'RSRQ 1 -12',
+                'SNR 1 85',
+            ],
+            '153|1,0,0': ['status 2'],
+        }
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block', return_value=blocks) as ret:
+            status = client.get_lte_status()
+            requested = ret.call_args.args[0]
+
+        self.assertNotIn('141|1,0,0', requested)
+        self.assertEqual(status.enable, 1)
+        self.assertEqual(status.connect_status, 1)
+        self.assertEqual(status.network_type, 3)
+        self.assertEqual(status.sim_status, 5)
+        self.assertEqual(status.sig_level, 3)
+        self.assertEqual(status.rsrp, -95)
+        self.assertEqual(status.rsrq, -12)
+        self.assertEqual(status.snr, 85)
+        self.assertEqual(status.isp_name, 'ExampleISP')
+
+    def test_get_lte_status_maps_non_connected_mobile_status_to_zero(self) -> None:
+        blocks = {
+            '139|1,0,0': ['totalStatistics 1'],
+            '153|1,0,0': ['status 1'],
+        }
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block', return_value=blocks):
+            status = client.get_lte_status()
+        self.assertEqual(status.connect_status, 0)
+
+    def test_get_lte_status_handles_prefixed_cell_fields(self) -> None:
+        blocks = {
+            '139|1,0,0': ['totalStatistics 1'],
+            '151|1,0,0': [
+                'servingCellList 1 RSRP 1 -101',
+                'servingCellList 1 RSRQ 1 -11',
+                'servingCellList 1 SNR 1 42',
+            ],
+        }
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block', return_value=blocks):
+            status = client.get_lte_status()
+        self.assertEqual(status.rsrp, -101)
+        self.assertEqual(status.rsrq, -11)
+        self.assertEqual(status.snr, 42)
+
+    def test_get_lte_status_missing_optional_fields_stay_none(self) -> None:
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block', return_value={'139|1,0,0': ['totalStatistics 1']}):
+            status = client.get_lte_status()
+        self.assertIsNone(status.enable)
+        self.assertIsNone(status.connect_status)
+        self.assertIsNone(status.rsrp)
+        self.assertIsNone(status.isp_name)
+
+    def test_get_lte_status_raises_when_traffic_block_missing(self) -> None:
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block', return_value={}) as ret:
+            with self.assertRaises(NotImplementedError):
+                client.get_lte_status()
+            with self.assertRaises(NotImplementedError):
+                client.get_lte_status()
+        ret.assert_called_once()
+        self.assertIs(client._lte_support, False)
+
+    def test_get_lte_status_network_error_does_not_latch(self) -> None:
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block',
+                          side_effect=ClientException('Network error: timeout')):
+            with self.assertRaises(ClientException):
+                client.get_lte_status()
+        self.assertIsNone(client._lte_support)
+
+    def test_get_lte_status_later_empty_block_does_not_unsupport(self) -> None:
+        client = TplinkC80Router('', '')
+        with patch.object(client, '_return_data_block',
+                          return_value={'139|1,0,0': ['totalStatistics 1']}):
+            client.get_lte_status()
+        with patch.object(client, '_return_data_block', return_value={}):
+            with self.assertRaises(ClientException):
+                client.get_lte_status()
+        self.assertIs(client._lte_support, True)
+
+    def test_lte_boolean_parser_handles_missing_and_invalid_values(self) -> None:
+        self.assertIsNone(TplinkC80Router._lte_bool(None))
+        self.assertIsNone(TplinkC80Router._lte_bool('2'))
+        self.assertIs(TplinkC80Router._lte_bool('0'), False)
+        self.assertIs(TplinkC80Router._lte_bool('1'), True)
 
 
 if __name__ == '__main__':
