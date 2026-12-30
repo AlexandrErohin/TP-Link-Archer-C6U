@@ -352,6 +352,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._internet_status = True
         # None until the first probe, then True for supported or False to skip.
         self._easymesh: bool | None = None
+        # AXE75 firmware omits get_mesh_device_list_all and lists satellites with
+        # mesh_sclient_list_all. None until that fallback is probed.
+        self._easymesh_sclient_list: bool | None = None
         self._onemesh: bool | None = None
         # None until a vpn_user_list write succeeds, then 'flat' or 'envelope'.
         # BE550 accepts the flat fields; some firmwares still want the LuCI old/new envelope.
@@ -367,6 +370,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_internet_status = 'admin/status?form=internet'
         self._url_smart_network = 'admin/smart_network?form=game_accelerator&operation=loadDevice'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all&operation=read'
+        self._url_easymesh_sclient_list = 'admin/easymesh_network?form=mesh_sclient_list_all&operation=read'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail&operation=read'
         self._url_easymesh_device_manage = 'admin/easymesh_network?form=available_mesh_device_manage'
         self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology&operation=read'
@@ -693,18 +697,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def _mesh_topology(self, easy, one):
         # Repeated probes of unsupported forms can freeze some routers. After
         # a successful probe, report errors and let the next scan try again.
-        if self._easymesh is not False:
-            try:
-                data = self.request(self._url_easymesh_device_list, 'operation=read')
-            except SessionExpired:
-                raise
-            except Exception:
-                if self._easymesh:
-                    raise
-                self._easymesh = False
-            else:
-                self._easymesh = True
-                return easy(data)
+        data = self._load_easymesh()
+        if data is not None:
+            return easy(data)
 
         if self._onemesh is not False:
             try:
@@ -720,6 +715,116 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 return one(data) if data else []
         return []
 
+    def _load_easymesh(self):
+        """Return EasyMesh device rows, or None when both EasyMesh forms are absent.
+
+        ``get_mesh_device_list_all`` stays the first probe. Some firmware, including
+        Archer AXE75, answers that form with ``no such callback`` and lists only
+        satellites on ``mesh_sclient_list_all``. A successful empty primary list
+        still means EasyMesh and skips the fallback.
+        """
+        if self._easymesh is False:
+            return None
+
+        if self._easymesh_sclient_list is True:
+            data = self.request(self._url_easymesh_sclient_list, 'operation=read')
+            rows = self._easymesh_rows_from_sclient_list(data)
+            # Known support must not fall through to OneMesh on a later odd payload.
+            return rows if rows is not None else []
+
+        if self._easymesh is True:
+            return self.request(self._url_easymesh_device_list, 'operation=read')
+
+        try:
+            data = self.request(self._url_easymesh_device_list, 'operation=read')
+        except SessionExpired:
+            raise
+        except Exception:
+            pass
+        else:
+            self._easymesh = True
+            return data
+
+        if self._easymesh_sclient_list is not False:
+            try:
+                data = self.request(self._url_easymesh_sclient_list, 'operation=read')
+            except SessionExpired:
+                raise
+            except Exception:
+                self._easymesh_sclient_list = False
+            else:
+                rows = self._easymesh_rows_from_sclient_list(data)
+                if rows is not None:
+                    self._easymesh = True
+                    self._easymesh_sclient_list = True
+                    return rows
+                self._easymesh_sclient_list = False
+
+        self._easymesh = False
+        return None
+
+    @staticmethod
+    def _mesh_text(value):
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        return value or None
+
+    def _read_mesh_topology_payload(self):
+        data = self.request(self._url_onemesh_topology, 'operation=read')
+        return data if isinstance(data, dict) else None
+
+    def _easymesh_rows_from_sclient_list(self, data):
+        """Turn a satellite-only EasyMesh list into the device-list shape.
+
+        The fallback form omits the controller, ``role`` and ``parent_mac``.
+        Controller identity comes from ``mesh_topology``, which this firmware
+        still answers. A topology miss leaves the satellites in the result.
+        """
+        if not isinstance(data, list):
+            return None
+
+        rows = []
+        main_mac = None
+        try:
+            topology = self._read_mesh_topology_payload()
+        except SessionExpired:
+            raise
+        except Exception:
+            topology = None
+        if topology:
+            main_mac = self._mesh_text(topology.get('mac'))
+            if main_mac:
+                rows.append({
+                    'mac': main_mac,
+                    'ip': self._mesh_text(topology.get('ip')),
+                    'name': self._mesh_text(topology.get('name')),
+                    'model': self._mesh_text(topology.get('model')),
+                    'role': 'main_router',
+                    'device_type': topology.get('device_type'),
+                    'client_num': topology.get('mesh_nclient_num'),
+                })
+
+        main_key = str(get_mac(main_mac)) if main_mac else None
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            mac = self._mesh_text(item.get('mac'))
+            if not mac:
+                continue
+            if main_key and str(get_mac(mac)) == main_key:
+                continue
+            row = dict(item)
+            row['mac'] = mac
+            row['ip'] = self._mesh_text(item.get('ip'))
+            row['name'] = self._mesh_text(item.get('name'))
+            if not row.get('role'):
+                row['role'] = 'satellite_router'
+            if not row.get('mesh_type'):
+                row['mesh_type'] = 'easymesh'
+            rows.append(row)
+        return rows
+
     def get_mesh_nodes(self) -> list[MeshNode]:
         """Return nodes reported by the main EasyMesh or OneMesh router.
 
@@ -727,7 +832,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         until a new client is created, so unsupported routers are not re-probed.
         After a successful probe, later scan errors are raised to the caller.
         ``SessionExpired`` never latches support. A successful empty EasyMesh
-        list does not fall through to OneMesh.
+        list does not fall through to OneMesh. When ``get_mesh_device_list_all``
+        is missing, ``mesh_sclient_list_all`` is tried before OneMesh.
         """
         return self._mesh_topology(self._parse_easymesh_nodes, self._parse_onemesh_nodes)
 
@@ -740,6 +846,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         new client, and after known support scan errors propagate. A failed
         per-AP detail request skips that AP; ``SessionExpired`` is raised.
         A successful empty EasyMesh list does not fall through to OneMesh.
+        On the ``mesh_sclient_list_all`` fallback, a missing controller detail
+        is filled from ``mesh_topology``.
         """
         return self._mesh_topology(self._parse_easymesh_clients, self._parse_onemesh_clients)
 
@@ -831,7 +939,11 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             except SessionExpired:
                 raise
             except Exception:
-                continue
+                sclient_detail = None
+            # The satellite list omits the controller. Its detail form was not
+            # confirmed on AXE75, while mesh_topology already lists those clients.
+            if not sclient_detail and self._easymesh_sclient_list and ap.get('role') == 'main_router':
+                sclient_detail = self._controller_clients_from_topology()
             if not sclient_detail:
                 continue
 
@@ -951,6 +1063,27 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if 'operation=read' in path:
             path = path + '&mac=' + mac
         return self.request(path, form_data)
+
+    def _controller_clients_from_topology(self) -> dict | None:
+        try:
+            topology = self._read_mesh_topology_payload()
+        except SessionExpired:
+            raise
+        except Exception:
+            return None
+        if not topology:
+            return None
+
+        clients = []
+        for item in self._mesh_item_list(topology.get('mesh_nclient_list')):
+            if not isinstance(item, dict):
+                continue
+            client = dict(item)
+            # Controller rows use wire_type; EasyMesh detail uses connection_type.
+            if not client.get('connection_type'):
+                client['connection_type'] = client.get('wire_type')
+            clients.append(client)
+        return {'mesh_nclient_list': clients}
 
     def get_ipv4_status(self) -> IPv4Status:
         ipv4_status = IPv4Status()
@@ -2492,6 +2625,7 @@ class TplinkRouter(TplinkEncryption, TplinkRouterJson):
         self._url_ipv4_port_forwards = 'admin/nat?form=vs'
         self._url_smart_network = 'admin/smart_network?form=game_accelerator'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all'
+        self._url_easymesh_sclient_list = 'admin/easymesh_network?form=mesh_sclient_list_all'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail'
         self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology'
         self._url_openvpn = 'admin/openvpn?form=config'

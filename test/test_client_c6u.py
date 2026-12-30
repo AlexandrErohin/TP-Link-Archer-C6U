@@ -40,6 +40,7 @@ class TestTPLinkClient(TestCase):
     firmware_path = 'admin/firmware?form=upgrade'
     game_accelerator_path = 'admin/smart_network?form=game_accelerator'
     easymesh_device_list_path = 'admin/easymesh_network?form=get_mesh_device_list_all'
+    easymesh_sclient_list_path = 'admin/easymesh_network?form=mesh_sclient_list_all'
     onemesh_topology_path = 'admin/onemesh_network?form=mesh_topology'
     openvpn_config_path = 'admin/openvpn?form=config'
     pptpd_config_path = 'admin/pptpd?form=config'
@@ -1967,6 +1968,250 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(client.get_mesh_clients(), [])
         self.assertFalse(client._easymesh)
         self.assertTrue(client._onemesh)
+
+    def _axe75_sclient_list(self) -> list:
+        return [
+            {
+                'mac': '00-00-00-00-00-01',
+                'connect_type': 'wireless',
+                'signal_strength': 3,
+                'client_num': 7,
+                'ip': '192.168.0.11',
+                'mesh_type': 'easymesh',
+                'name': 'Kitchen RE705X',
+                'model': 'RE705X',
+                'status': 'connected',
+                'location': 'kitchen',
+                'vendor': 'TP-Link',
+                'device_type': 'RangeExtender',
+            },
+            {
+                'mac': '00-00-00-00-00-02',
+                'connect_type': 'wire',
+                'signal_strength': 0,
+                'client_num': 5,
+                'ip': ' ',
+                'mesh_type': 'easymesh',
+                'name': 'RE705X-Outdoor',
+                'model': 'RE705X-Outdoor',
+                'status': 'connected',
+                'location': 'other',
+                'vendor': 'TP-Link',
+                'device_type': 'RangeExtender',
+            },
+        ]
+
+    def _axe75_topology(self) -> dict:
+        return {
+            'mac': '00-00-00-00-00-04',
+            'ip': '192.168.0.1',
+            'name': 'AXE75',
+            'model': 'AXE5400 Tri-Band Wi-Fi 6E Router',
+            'device_type': 'WirelessRouter',
+            'mesh_nclient_num': 48,
+            'mesh_sclient_list': {},
+            'mesh_nclient_list': [
+                {
+                    'mac': '00-00-00-00-00-22',
+                    'name': 'desk',
+                    'ip': '192.168.0.20',
+                    'wire_type': 'wired',
+                    'guest': 'NON_GUEST',
+                    'device_type': 'Controller',
+                },
+            ],
+        }
+
+    def test_get_mesh_nodes_sclient_list_fallback(self) -> None:
+        """AXE75 has no get_mesh_device_list_all; satellites come from mesh_sclient_list_all."""
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        easymesh_sclient_list_path = self.easymesh_sclient_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+        satellites = self._axe75_sclient_list()
+        topology = self._axe75_topology()
+        calls: list[str] = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append(path)
+                if path == easymesh_device_list_path:
+                    raise ClientException('no such callback')
+                if path == easymesh_sclient_list_path:
+                    return satellites
+                if path == onemesh_topology_path:
+                    return topology
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        nodes = client.get_mesh_nodes()
+
+        self.assertTrue(client._easymesh)
+        self.assertTrue(client._easymesh_sclient_list)
+        self.assertIsNone(client._onemesh)
+        self.assertEqual(len(nodes), 3)
+        self.assertEqual(nodes[0].role, 'main_router')
+        self.assertTrue(nodes[0].is_main_router)
+        self.assertEqual(nodes[0].macaddr, '00-00-00-00-00-04')
+        self.assertEqual(nodes[0].ipaddr, '192.168.0.1')
+        self.assertEqual(nodes[0].name, 'AXE75')
+        self.assertEqual(nodes[0].client_num, 48)
+        self.assertIsNone(nodes[0].mesh_type)
+        self.assertEqual(nodes[1].role, 'satellite_router')
+        self.assertEqual(nodes[1].mesh_type, 'easymesh')
+        self.assertEqual(nodes[1].connect_type, 'wireless')
+        self.assertEqual(nodes[1].signal_level, 3)
+        self.assertEqual(nodes[1].client_num, 7)
+        self.assertIsNone(nodes[1].parent_macaddr)
+        self.assertEqual(nodes[2].connect_type, 'wired')
+        self.assertIsNone(nodes[2].ipaddr)
+        self.assertEqual(
+            calls, [easymesh_device_list_path, easymesh_sclient_list_path, onemesh_topology_path])
+
+        calls.clear()
+        client.get_mesh_nodes()
+        self.assertEqual(calls, [easymesh_sclient_list_path, onemesh_topology_path])
+
+    def test_get_mesh_nodes_keeps_primary_easymesh_form(self) -> None:
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        calls: list[str] = []
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                calls.append(path)
+                if path == easymesh_device_list_path:
+                    return [{'mac': '24-00-00-00-00-18', 'role': 'main_router', 'name': 'AX55'}]
+                raise ClientException('fallback must not run')
+
+        client = TPLinkRouterTest('', '')
+        nodes = client.get_mesh_nodes()
+
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0].name, 'AX55')
+        self.assertTrue(client._easymesh)
+        self.assertIsNone(client._easymesh_sclient_list)
+        self.assertEqual(calls, [easymesh_device_list_path])
+
+    def test_get_mesh_clients_sclient_list_fallback(self) -> None:
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        easymesh_sclient_list_path = self.easymesh_sclient_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+        satellites = self._axe75_sclient_list()
+        topology = self._axe75_topology()
+        detail = {
+            '00-00-00-00-00-01': {
+                'mac': '00-00-00-00-00-01',
+                'mac_24g': '00-00-00-00-00-06',
+                'mac_5g': '00-00-00-00-00-05',
+                'link_speed_24g': 292864,
+                'link_speed_5g': 737280,
+                'signal_level_24g': 3,
+                'mesh_nclient_list': [
+                    {
+                        'mac': '00-00-00-00-00-07',
+                        'name': 'phone',
+                        'ip': '192.168.0.30',
+                        'connection_type': '2.4G',
+                        'signal_strength': -55,
+                        'rxrate': 86,
+                        'txrate': 86,
+                    },
+                ],
+            },
+            '00-00-00-00-00-02': {
+                'mac': '00-00-00-00-00-02',
+                'mesh_nclient_list': [],
+            },
+        }
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no such callback')
+                if path == easymesh_sclient_list_path:
+                    return satellites
+                if path == onemesh_topology_path:
+                    return topology
+                if path.startswith('admin/easymesh_network?form=mesh_sclient_detail'):
+                    mac = TestTPLinkClient._easymesh_sclient_mac(path, data)
+                    if mac == '00-00-00-00-00-04':
+                        raise ClientException('no controller detail')
+                    return detail[mac]
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        result = client.get_mesh_clients()
+
+        self.assertEqual(len(result), 3)
+        self.assertEqual(result[0].macaddr, '00-00-00-00-00-04')
+        self.assertEqual(result[0].name, 'AXE75')
+        self.assertEqual(len(result[0].clients), 1)
+        self.assertEqual(result[0].clients[0].macaddr, '00-00-00-00-00-22')
+        self.assertEqual(result[0].clients[0].connection_type, 'wired')
+        self.assertEqual(result[0].clients[0].hostname, 'desk')
+        self.assertEqual(result[1].macaddr, '00-00-00-00-00-01')
+        self.assertEqual(result[1].macaddr_5g, '00-00-00-00-00-05')
+        self.assertEqual(result[1].link_speed_5g, 737280)
+        self.assertEqual(result[1].clients[0].signal, -55)
+        self.assertEqual(result[1].clients[0].rx_rate, 86)
+        self.assertEqual(result[2].macaddr, '00-00-00-00-00-02')
+        self.assertEqual(result[2].clients, [])
+
+    def test_get_mesh_nodes_sclient_list_error_after_support_raises(self) -> None:
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        easymesh_sclient_list_path = self.easymesh_sclient_list_path
+        onemesh_topology_path = self.onemesh_topology_path
+        satellites = self._axe75_sclient_list()
+        topology = self._axe75_topology()
+        state = {'fail': False}
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no such callback')
+                if path == easymesh_sclient_list_path:
+                    if state['fail']:
+                        raise ClientException('later miss')
+                    return satellites
+                if path == onemesh_topology_path:
+                    return topology
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        self.assertEqual(len(client.get_mesh_nodes()), 3)
+        state['fail'] = True
+        with self.assertRaises(ClientException):
+            client.get_mesh_nodes()
+        self.assertTrue(client._easymesh)
+        self.assertTrue(client._easymesh_sclient_list)
+
+    def test_get_mesh_nodes_sclient_list_session_expired_does_not_latch(self) -> None:
+        router_class = self.router_class
+        easymesh_device_list_path = self.easymesh_device_list_path
+        easymesh_sclient_list_path = self.easymesh_sclient_list_path
+
+        class TPLinkRouterTest(router_class):
+            def request(self, path: str, data: str,
+                        ignore_response: bool = False, ignore_errors: bool = False) -> dict | None:
+                if path == easymesh_device_list_path:
+                    raise ClientException('no such callback')
+                if path == easymesh_sclient_list_path:
+                    raise SessionExpired()
+                raise ClientException()
+
+        client = TPLinkRouterTest('', '')
+        with self.assertRaises(SessionExpired):
+            client.get_mesh_nodes()
+        self.assertIsNone(client._easymesh)
+        self.assertIsNone(client._easymesh_sclient_list)
+        self.assertIsNone(client._onemesh)
 
     def test_get_status_with_perf_request(self) -> None:
         response_status = '''
