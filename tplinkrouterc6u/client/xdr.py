@@ -25,7 +25,10 @@ class TPLinkXDRClient(AbstractRouter):
             self._session.verify = False
 
     def supports(self) -> bool:
-        response = self._session.get(self.host, timeout=self.timeout, verify=self._verify_ssl)
+        try:
+            response = self._session.get(self.host, timeout=self.timeout, verify=self._verify_ssl)
+        except Exception:
+            return False
         for s in self.SUPPORT_SERIES:
             if s in response.text:
                 return True

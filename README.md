@@ -18,6 +18,7 @@ Python package for API access and management for TP-Link and Mercusys Routers. S
 - EX series (and some password-only UIs such as EX920): use username `user` — `admin` is rejected even when the web UI does not ask for a username
 - Use Local Password which is for Log In with Local Password. Login with TP-LINK ID doesnt work
 - If you use `https` connection - You need to turn on "Local Management via HTTPS" (advanced->system->administration) in the router web UI
+- C80-family and RE330-family clients enable legacy TLS renegotiation on `https://` hosts. A self-signed router certificate still needs `verify_ssl=False`.
 
 ```python
 from tplinkrouterc6u import (

@@ -205,7 +205,9 @@ class TplinkEncryption(TplinkRequest):
         try:
             self._request_pwd()
             return True
-        except ClientException:
+        except Exception:
+            # Transport failures from login?form=keys, including a malformed
+            # status line, mean this LuCI probe did not match.
             return False
 
     def authorize(self) -> None:

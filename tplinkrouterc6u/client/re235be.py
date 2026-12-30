@@ -54,7 +54,8 @@ class TplinkRE235BERouter(TplinkEncryption, TplinkRE813XERouter):
             return False
         try:
             self._request_pwd()
-        except ClientException:
+        except Exception:
+            # _read_login_form lets a transport error from post() escape.
             return False
         return TplinkRE813XERouter.supports(self)
 

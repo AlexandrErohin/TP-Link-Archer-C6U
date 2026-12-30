@@ -32,7 +32,8 @@ class TplinkC3200Router(TPLinkMR200Client):
             welcome_page = requests.get(self.host, timeout=self.timeout, verify=self._verify_ssl)
             if welcome_page and welcome_page.status_code == 200 and re.search("Archer", welcome_page.text):
                 return True
-        except ClientException:
+        except Exception:
+            # requests raises RequestException here, not ClientException.
             pass
 
         return False

@@ -8,6 +8,7 @@ import requests
 from requests import Session
 from macaddress import EUI48
 from tplinkrouterc6u.common.helper import get_ip, get_mac
+from tplinkrouterc6u.common.tls import configure_session_tls
 from tplinkrouterc6u.common.package_enum import Connection
 from tplinkrouterc6u.common.exception import ClientException
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
@@ -66,8 +67,8 @@ class TplinkRE330Router(AbstractRouter):
                  verify_ssl: bool = True, timeout: int = 30) -> None:
         super().__init__(host, password, username, logger, verify_ssl, timeout)
         self._session = Session()
-        if self._verify_ssl is False:
-            self._session.verify = False
+        # HTTPS admin UI on this family can require legacy renegotiation.
+        configure_session_tls(self._session, self.host, self._verify_ssl)
         self._encryption = EncryptionState()
         self._plain_data = False
         self._wifi_request = None

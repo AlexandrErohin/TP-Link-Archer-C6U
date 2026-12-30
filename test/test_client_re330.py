@@ -535,5 +535,45 @@ class TestTPLinkClient(TestCase):
         self.assertEqual(len(calls), first_poll)
 
 
+class TestTplinkRE330RouterSslContext(TestCase):
+
+    def test_http_host_does_not_mount_legacy_adapter(self) -> None:
+        from requests.adapters import HTTPAdapter
+        from tplinkrouterc6u.common.tls import LegacyHTTPSAdapter
+
+        client = TplinkRE330Router('http://192.168.0.1', 'password', verify_ssl=True)
+        self.assertIs(client._session.verify, True)
+        adapter = client._session.get_adapter('https://192.168.0.1')
+        self.assertIsInstance(adapter, HTTPAdapter)
+        self.assertNotIsInstance(adapter, LegacyHTTPSAdapter)
+
+    def test_http_host_respects_verify_ssl_false(self) -> None:
+        client = TplinkRE330Router('http://192.168.0.1', 'password', verify_ssl=False)
+        self.assertIs(client._session.verify, False)
+
+    def test_https_host_mounts_legacy_renegotiation(self) -> None:
+        import ssl
+
+        from tplinkrouterc6u.common.tls import LegacyHTTPSAdapter
+
+        client = TplinkRE330Router('https://192.168.0.1', 'password', verify_ssl=False)
+        self.assertIs(client._session.verify, False)
+        adapter = client._session.get_adapter('https://192.168.0.1')
+        self.assertIsInstance(adapter, LegacyHTTPSAdapter)
+        if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+            self.assertTrue(adapter.ssl_context.options & ssl.OP_LEGACY_SERVER_CONNECT)
+        self.assertEqual(adapter.ssl_context.verify_mode, ssl.CERT_NONE)
+
+    def test_https_request_does_not_raise_typeerror(self) -> None:
+        from unittest.mock import Mock
+
+        client = TplinkRE330Router(
+            'https://127.0.0.1:1', 'password', logger=Mock(), verify_ssl=False, timeout=1)
+        with self.assertRaises(ClientException) as ctx:
+            client.request(2, 0, data='50|1,0,0')
+        self.assertNotIn('SSLContext', str(ctx.exception))
+        self.assertIn('Network error', str(ctx.exception))
+
+
 if __name__ == '__main__':
     main()

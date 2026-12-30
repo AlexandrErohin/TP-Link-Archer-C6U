@@ -44,11 +44,12 @@ class TplinkRouterProvider:
         """Auto-select a client by trying supports() in turn.
 
         Clients matched via supports() are not yet authorized; call authorize()
-        before using them. TplinkC1200Router is an exception: it is skipped in the
-        loop (its supports() only reads the RSA key) and returned only after a
-        successful login, so that session is already authorized. See also
-        get_client_safe() for a passive-first alternative that always returns a
-        logged-in session.
+        before using them. A supports() exception is treated as a failed match so
+        one protocol probe cannot abort detection. TplinkC1200Router is an
+        exception: it is skipped in the loop (its supports() only reads the RSA
+        key) and returned only after a successful login, so that session is
+        already authorized. See also get_client_safe() for a passive-first
+        alternative that always returns a logged-in session.
         """
         if username and '@' in username:
             raise AuthorizeError(
@@ -60,15 +61,26 @@ class TplinkRouterProvider:
             if client is TplinkC1200Router:
                 continue
             router = client(host, password, username, logger, verify_ssl, timeout)
-            if router.supports():
+            try:
+                matched = router.supports()
+            except Exception as exc:
+                # A probe aimed at another protocol must not abort detection.
+                matched = False
+                if logger is not None:
+                    logger.debug(
+                        'TplinkRouterProvider: supports() failed for %s (%s): %s',
+                        host, client.__name__, exc,
+                    )
+            else:
+                if not matched and logger is not None:
+                    logger.debug('TplinkRouterProvider: supports() failed for %s (%s)', host, client.__name__)
+            if matched:
                 if logger is not None:
                     logger.info(
                         'TplinkRouterProvider: supports() returned True for %s, client chosen: %s',
                         host, client.__name__,
                     )
                 return router
-            elif logger is not None:
-                logger.debug('TplinkRouterProvider: supports() failed for %s (%s)', host, client.__name__)
 
         message = ('Login failed! Please check if your router local password is correct,'
                    'check if the default router username is correct or '

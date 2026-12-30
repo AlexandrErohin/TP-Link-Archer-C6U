@@ -1,5 +1,5 @@
 from unittest import main, TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from ipaddress import IPv4Address, IPv6Address
 from macaddress import EUI48
 from tplinkrouterc6u.common.dataclass import Firmware, Status, Device, LTEStatus
@@ -1038,11 +1038,24 @@ class TestTplinkC80RouterSslContext(TestCase):
     def test_https_host_uses_ssl_context(self) -> None:
         import ssl
 
+        from tplinkrouterc6u.common.tls import LegacyHTTPSAdapter
+
         sentinel = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         with patch.object(TplinkC80Router, '_build_ssl_context', return_value=sentinel) as build_ctx:
             client = TplinkC80Router('https://192.168.0.1', 'password', verify_ssl=True)
         build_ctx.assert_called_once_with(True)
-        self.assertIs(client._session.verify, sentinel)
+        self.assertIs(client._session.verify, True)
+        adapter = client._session.get_adapter('https://192.168.0.1')
+        self.assertIsInstance(adapter, LegacyHTTPSAdapter)
+        self.assertIs(adapter.ssl_context, sentinel)
+
+    def test_https_request_does_not_raise_typeerror(self) -> None:
+        client = TplinkC80Router(
+            'https://127.0.0.1:1', 'password', logger=Mock(), verify_ssl=False, timeout=1)
+        with self.assertRaises(ClientException) as ctx:
+            client.request(2, 1)
+        self.assertNotIn('SSLContext', str(ctx.exception))
+        self.assertIn('Network error', str(ctx.exception))
 
 
 MESH_DEVICE_LIST_RESPONSE = (

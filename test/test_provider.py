@@ -1,5 +1,7 @@
 from unittest import TestCase, main
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from requests.exceptions import ConnectionError
 
 from tplinkrouterc6u.client.c1200 import TplinkC1200Router
 from tplinkrouterc6u.client.vr import TPLinkVRClient
@@ -67,6 +69,38 @@ class TestProviderGetClient(TestCase):
             router = TplinkRouterProvider.get_client('http://192.168.0.1', 'secret')
 
         self.assertFalse(router._status_traffic_enrich)
+
+
+class TestProviderSupportsErrors(TestCase):
+    def test_get_client_continues_when_supports_raises(self) -> None:
+        class RaisingClient:
+            def __init__(self, host, password, username='admin', logger=None,
+                         verify_ssl=True, timeout=30):
+                self.host = host
+
+            def supports(self):
+                raise ConnectionError('Connection aborted.', 'BadStatusLine')
+
+        class MatchingClient:
+            def __init__(self, host, password, username='admin', logger=None,
+                         verify_ssl=True, timeout=30):
+                self.host = host
+
+            def supports(self):
+                return True
+
+        logger = Mock()
+        clients = {
+            'RaisingClient': RaisingClient,
+            'MatchingClient': MatchingClient,
+        }
+        with patch.object(TplinkRouterProvider, 'get_clients', return_value=clients):
+            router = TplinkRouterProvider.get_client(
+                'http://192.168.0.1', 'secret', logger=logger)
+
+        self.assertIsInstance(router, MatchingClient)
+        logger.debug.assert_called()
+        self.assertIn('BadStatusLine', str(logger.debug.call_args[0][-1]))
 
 
 if __name__ == '__main__':

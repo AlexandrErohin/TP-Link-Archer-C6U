@@ -8,6 +8,7 @@ import requests
 from urllib.parse import urlparse
 from requests import Session
 from tplinkrouterc6u.common.helper import get_ip, get_ipv6, get_mac
+from tplinkrouterc6u.common.tls import LegacyHTTPSAdapter, build_legacy_ssl_context
 from tplinkrouterc6u.common.package_enum import Connection
 from tplinkrouterc6u.common.exception import ClientException
 from tplinkrouterc6u.common.encryption import EncryptionWrapper
@@ -109,11 +110,15 @@ class TplinkC80Router(AbstractRouter):
         # Only HTTPS needs a custom SSL context (legacy renegotiation). Building it
         # via create_default_context does blocking CA disk I/O that Home Assistant
         # flags when the client is constructed on the event loop (#217). HTTP hosts
-        # never need that work.
-        if self.host.startswith('https://'):
-            self._session.verify = TplinkC80Router._build_ssl_context(self._verify_ssl)
-        elif self._verify_ssl is False:
+        # never need that work. requests rejects an SSLContext in Session.verify,
+        # so the context is mounted on the HTTPS adapter instead.
+        if self._verify_ssl is False:
             self._session.verify = False
+        if self.host.startswith('https://'):
+            self._session.mount(
+                'https://',
+                LegacyHTTPSAdapter(TplinkC80Router._build_ssl_context(self._verify_ssl)),
+            )
         self._encryption = EncryptionState()
         self._wifi_request = None
         self._ipv6_support = True
@@ -124,25 +129,9 @@ class TplinkC80Router(AbstractRouter):
 
     @staticmethod
     def _build_ssl_context(verify_ssl: bool):
-        import ssl
-
-        # Build manually instead of create_default_context(): that helper always
-        # loads system CAs from disk (load_default_certs / set_default_verify_paths),
-        # which HA detects as a blocking call on the event loop (#217). Load CAs
-        # only when certificate verification is enabled.
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         # C80 routers use OpenSSL legacy renegotiation, disabled by default on
-        # Python 3.14+ (UNSAFE_LEGACY_RENEGOTIATION_DISABLED).
-        if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
-            ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
-        if verify_ssl is False:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        else:
-            ctx.check_hostname = True
-            ctx.verify_mode = ssl.CERT_REQUIRED
-            ctx.load_default_certs()
-        return ctx
+        # modern OpenSSL 3 clients.
+        return build_legacy_ssl_context(verify_ssl)
 
     def supports(self) -> bool:
         try:
@@ -952,7 +941,7 @@ class TplinkC80Router(AbstractRouter):
         if use_token:
             url += f"&id={self._encryption.token}"
         try:
-            response = self._session.post(url, data=data, timeout=self.timeout, verify=self._session.verify)
+            response = self._session.post(url, data=data, timeout=self.timeout, verify=self._verify_ssl)
             # First authorize probe may see a non-2xx challenge; later calls must fail loudly.
             if not (code == 2 and asyn == 1 and use_token is False and data is None):
                 response.raise_for_status()
