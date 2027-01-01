@@ -25,6 +25,7 @@ from tplinkrouterc6u.client.c80 import TplinkC80Router
 from tplinkrouterc6u.client.vr import TPLinkVRClient
 from tplinkrouterc6u.client.vr400v2 import TPLinkVR400v2Client
 from tplinkrouterc6u.client.r import TPLinkRClient
+from tplinkrouterc6u.client.er import TPLinkERClient
 from tplinkrouterc6u.client.wdr import TplinkWDRRouter
 from tplinkrouterc6u.client.re330 import TplinkRE330Router
 from tplinkrouterc6u.client.deco_e4r import TplinkDecoE4RRouter
@@ -183,6 +184,7 @@ class TplinkRouterProvider:
             TPLinkDecoClient.__name__: TPLinkDecoClient,
             TPLinkXDRClient.__name__: TPLinkXDRClient,
             TPLinkRClient.__name__: TPLinkRClient,
+            TPLinkERClient.__name__: TPLinkERClient,
             TplinkRouterSG.__name__: TplinkRouterSG,
             TplinkRouterV1_11.__name__: TplinkRouterV1_11,
             TplinkRouterAX72.__name__: TplinkRouterAX72,

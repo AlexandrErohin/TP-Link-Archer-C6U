@@ -16,4 +16,5 @@ For example
  - [Class for TL-WA850RE (`/data/` JSON API)](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/wa850re.py#L16)
  - [Class for routers BE series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/sg.py#L39)
  - [Class for routers R series](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/r.py#L17)
+ - [Class for Omada gateways in standalone mode (ER605)](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/blob/main/tplinkrouterc6u/client/er.py#L15)
   
