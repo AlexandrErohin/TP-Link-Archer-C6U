@@ -90,7 +90,7 @@ class TPLinkERClient(AbstractRouter):
             status._wan_ipv4_addr = get_ip(wan.get('ipaddr'))
             status._wan_ipv4_gateway = get_ip(wan.get('gateway'))
             status.conn_type = wan.get('t_proto')
-            status.internet_status = 'connected' if wan.get('t_isup') else 'disconnected'
+            status.internet_status = {True: 'connected', False: 'disconnected'}.get(wan.get('t_isup'))
         status.cpu_usage = self._usage(usage.get('cpu_usage'))
         status.mem_usage = self._usage(usage.get('mem_usage'))
 
@@ -130,12 +130,16 @@ class TPLinkERClient(AbstractRouter):
         # Ports keep the numbers printed on the case. There is no port 0: which ports are WAN is configurable.
         ports = []
         for item in self._read_list('admin/switch?form=state'):
+            try:
+                port = int(item['port'])
+            except (KeyError, TypeError, ValueError):
+                raise ClientError('TplinkRouter - ER - The router did not return a port number')
             # '1000M', or '---' without a link
             speed = match(r'\d+', str(item.get('speed') or ''))
             duplex = str(item.get('duplex') or '').lower()
             ports.append(RouterPortStatus(
-                port=int(item['port']),
-                link_up=item.get('state') == 'connected',
+                port=port,
+                link_up={'connected': True, 'disconnected': False}.get(item.get('state')),
                 negotiated_speed=int(speed.group()) if speed else None,
                 negotiated_duplex=duplex if duplex in ('full', 'half') else None,
             ))
@@ -236,15 +240,17 @@ class TPLinkERClient(AbstractRouter):
         # An empty table is {} or missing
         if not data:
             return []
-        if not isinstance(data, list):
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
             raise ClientError('TplinkRouter - ER - Unexpected list in {}'.format(name))
-        return [item for item in data if isinstance(item, dict)]
+        return data
 
     @staticmethod
     def _usage(data: dict | None) -> float | None:
         """Average of the percentages: one per CPU core, or the only one for memory."""
         try:
             values = [float(value) for value in data.values()]
-            return round(sum(values) / len(values) / 100, 4)
-        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        except (AttributeError, TypeError, ValueError):
             return None
+        if not values or not all(0 <= value <= 100 for value in values):
+            return None
+        return round(sum(values) / len(values) / 100, 4)

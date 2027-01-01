@@ -4,7 +4,7 @@
 
 ### Added
 
-- **ER (Omada gateways):** new `TPLinkERClient` for ER605 in standalone mode, without an Omada controller: firmware, CPU and memory usage, LAN and WAN IPv4 status, clients from the ARP table with DHCP names, DHCP leases and reservations, `get_port_status()` and `reboot()`. `get_client()` detects it without a login attempt. With several WANs, the WAN fields describe the first one that is up. `set_wifi()` raises `NotImplementedError`. ([#61](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/61)).
+- **ER (Omada gateways):** new `TPLinkERClient` for ER605 in standalone mode, without an Omada controller: firmware, CPU and memory usage, LAN and WAN IPv4 status, clients from the ARP table with DHCP names, DHCP leases and reservations, `get_port_status()` and `reboot()`. `get_client()` detects it without a login attempt. With several WANs, the WAN fields describe the first one that is up. `set_wifi()` raises `NotImplementedError`. Requested in [#61](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/issues/61). ([#339](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/339)).
 
 ## [5.50.0] - 2026-12-30
 

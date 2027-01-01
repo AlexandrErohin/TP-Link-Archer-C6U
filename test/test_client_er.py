@@ -293,6 +293,25 @@ class TestTPLinkERClient(TestCase):
         self.assertIsNone(status.cpu_usage)
         self.assertIsNone(status.mem_usage)
 
+    def test_usage_outside_the_scale_is_unknown(self) -> None:
+        for value in (120, -1, 'nan', None, 'busy'):
+            with self.subTest(value=value):
+                self.assertIsNone(self.client._usage({'core1': 10, 'core2': value}))
+        self.assertEqual(self.client._usage({'core1': 0, 'core2': '100'}), 0.5)
+
+    def test_get_status_with_an_unknown_wan_state(self) -> None:
+        self.gateway.forms['admin/interface?form=status2']['normal'] = [{'t_name': 'WAN1'}, LAN]
+        self.client.authorize()
+        self.assertIsNone(self.client.get_status().internet_status)
+
+    def test_malformed_rows_are_not_dropped(self) -> None:
+        self.client.authorize()
+        for rows in ([None], [{'mac': '00-00-00-00-00-10', 'interface': 'LAN1'}, 'row'], 'rows'):
+            with self.subTest(rows=rows):
+                self.gateway.forms['admin/arplist?form=getlist'] = rows
+                with self.assertRaises(ClientError):
+                    self.client.get_status()
+
     def test_get_ipv4_status(self) -> None:
         self.client.authorize()
         status = self.client.get_ipv4_status()
@@ -335,6 +354,19 @@ class TestTPLinkERClient(TestCase):
         self.assertEqual([(port.port, port.link_up, port.negotiated_speed, port.negotiated_duplex)
                           for port in self.client.get_port_status()],
                          [(1, False, None, None), (2, True, 1000, 'full')])
+
+    def test_get_port_status_with_an_unknown_state(self) -> None:
+        self.gateway.forms['admin/switch?form=state'] = [{'port': '1'}, {'port': '2', 'state': 'testing'}]
+        self.client.authorize()
+        self.assertEqual([port.link_up for port in self.client.get_port_status()], [None, None])
+
+    def test_get_port_status_without_a_port_number(self) -> None:
+        self.client.authorize()
+        for row in ({'state': 'connected'}, {'port': 'unknown'}, {'port': None}):
+            with self.subTest(row=row):
+                self.gateway.forms['admin/switch?form=state'] = [row]
+                with self.assertRaises(ClientError):
+                    self.client.get_port_status()
 
     def test_reboot(self) -> None:
         self.client.authorize()
