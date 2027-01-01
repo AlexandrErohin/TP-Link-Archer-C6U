@@ -3426,6 +3426,19 @@ class TestTPLinkClient(TestCase):
         self.assertIn('Unknown', str(ctx.exception))
         self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
 
+    def test_update_parental_control_profile_rejected(self) -> None:
+        client, _, _ = self._parental_router()
+        orig_request = client.request
+
+        def fake_request(path, data='', **kwargs):
+            if path == self.PC_LIST_PATH and 'operation=update' in data:
+                return {'errorcode': 'invalid new params'}
+            return orig_request(path, data, **kwargs)
+
+        client.request = fake_request
+        with self.assertRaises(ClientError):
+            client.update_parental_control_profile('0', workday_daily_time=120)
+
     def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
         client, _, _ = self._parental_router(drop_writes=True)
         with self.assertRaises(ClientException) as ctx:

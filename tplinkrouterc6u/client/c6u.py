@@ -2151,7 +2151,13 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             'old': json.dumps(old_row),
             'new': json.dumps(new_row),
         })
-        self.request(self._url_parental_owner_list, payload, ignore_errors=True)
+        answer = self.request(self._url_parental_owner_list, payload, ignore_errors=True)
+        if isinstance(answer, dict):
+            errorcode = answer.get('errorcode')
+            if answer.get('success') is False or (errorcode not in (None, 0, '0', '')):
+                raise ClientError(
+                    'Router rejected parental control update for profile {!r}: {!r}'.format(
+                        owner_id, answer))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).

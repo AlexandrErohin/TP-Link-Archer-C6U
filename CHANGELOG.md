@@ -4,7 +4,7 @@
 
 ### Added
 
-- **C6U / SG:** `update_parental_control_profile(owner_id, ...)` updates Parental Controls profile settings (name, block flag, workday/weekend daily time limits, and bedtime windows) via `operation=update` with the LuCI `old`/`new` JSON envelope on `admin/smart_network?form=patrol_owner_list`. Verified on Archer BE800.
+- **C6U / SG:** `update_parental_control_profile(owner_id, ...)` updates Parental Controls profile settings (name, block flag, workday/weekend daily time limits, and bedtime windows) via `operation=update` with the LuCI `old`/`new` JSON envelope on `admin/smart_network?form=patrol_owner_list`. Verified on Archer BE800. ([#338](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/338)).
 
 ## [5.50.0] - 2026-12-30
 

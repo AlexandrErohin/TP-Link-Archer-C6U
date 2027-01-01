@@ -175,6 +175,10 @@ class TplinkC5400XRouter(TplinkBaseRouter):
         raise NotImplementedError(
             '{} does not support set_parental_control_internet_blocked'.format(type(self).__name__))
 
+    def update_parental_control_profile(self, owner_id: str, **kwargs) -> None:
+        raise NotImplementedError(
+            '{} does not support update_parental_control_profile'.format(type(self).__name__))
+
     def get_auto_upgrade(self) -> AutoUpgrade:
         # Inherited from TplinkBaseRouter; firmware?form=auto_upgrade was not confirmed
         # on these firmwares. C5400X reads installed firmware from form=upgrade.
