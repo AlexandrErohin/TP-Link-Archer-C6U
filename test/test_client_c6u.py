@@ -3439,6 +3439,12 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientError):
             client.update_parental_control_profile('0', workday_daily_time=120)
 
+    def test_update_parental_control_profile_c5400x_unsupported(self) -> None:
+        from tplinkrouterc6u.client.c5400x import TplinkC5400XRouter
+        router = TplinkC5400XRouter('http://192.168.0.1', 'secret')
+        with self.assertRaises(NotImplementedError):
+            router.update_parental_control_profile('0', workday_daily_time=120)
+
     def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
         client, _, _ = self._parental_router(drop_writes=True)
         with self.assertRaises(ClientException) as ctx:

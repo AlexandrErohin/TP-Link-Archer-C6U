@@ -2151,13 +2151,30 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             'old': json.dumps(old_row),
             'new': json.dumps(new_row),
         })
-        answer = self.request(self._url_parental_owner_list, payload, ignore_errors=True)
+        try:
+            answer = self.request(self._url_parental_owner_list, payload, ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+
         if isinstance(answer, dict):
             errorcode = answer.get('errorcode')
             if answer.get('success') is False or (errorcode not in (None, 0, '0', '')):
                 raise ClientError(
                     'Router rejected parental control update for profile {!r}: {!r}'.format(
                         owner_id, answer))
+        elif isinstance(answer, ClientError):
+            stored = self._find_parental_profile(self._load_parental_profile_rows(), owner_id)
+            if stored is None:
+                raise ClientException(
+                    'Parental Controls profile {!r} disappeared after the write'.format(owner_id))
+            for field in (*bool_updates, *int_updates, 'name'):
+                if field in new_row and new_row[field] != old_row.get(field):
+                    if str(stored.get(field)) != str(new_row[field]):
+                        raise ClientError(
+                            'Router did not store {}={!r} for profile {!r}; write answer {!r}'.format(
+                                field, new_row[field], owner_id, answer))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).
