@@ -3390,6 +3390,42 @@ class TestTPLinkClient(TestCase):
         self.assertIn('Unknown', str(ctx.exception))
         self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
 
+    def test_update_parental_control_profile(self) -> None:
+        import json as _json
+        from urllib.parse import parse_qs
+        client, calls, _ = self._parental_router()
+        orig_request = client.request
+
+        def fake_request(path, data='', **kwargs):
+            if path == self.PC_LIST_PATH and 'operation=update' in data:
+                calls.append((path, data))
+                return []
+            return orig_request(path, data, **kwargs)
+
+        client.request = fake_request
+        calls.clear()
+        client.update_parental_control_profile(
+            '0',
+            workday_daily_time=120,
+            workday_bed_time_end=450,
+            weekend_time_limit_enable=False,
+        )
+        self.assertEqual(calls[0], (self.PC_LIST_PATH, 'operation=load'))
+        self.assertEqual(calls[1][0], self.PC_LIST_PATH)
+        params = parse_qs(calls[1][1])
+        self.assertEqual(params['operation'], ['update'])
+        new_row = _json.loads(params['new'][0])
+        self.assertEqual(new_row['workday_daily_time'], '120')
+        self.assertEqual(new_row['workday_bed_time_end'], '450')
+        self.assertIs(new_row['enable_weekend_time_limit'], False)
+
+    def test_update_parental_control_profile_unknown_profile(self) -> None:
+        client, calls, _ = self._parental_router()
+        with self.assertRaises(ClientException) as ctx:
+            client.update_parental_control_profile('99', workday_daily_time=60)
+        self.assertIn('Unknown', str(ctx.exception))
+        self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
+
     def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
         client, _, _ = self._parental_router(drop_writes=True)
         with self.assertRaises(ClientException) as ctx:
