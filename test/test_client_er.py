@@ -10,7 +10,7 @@ from Crypto.PublicKey import RSA
 from tplinkrouterc6u import Connection, TPLinkERClient, TplinkRouterProvider
 from tplinkrouterc6u.common.exception import AuthorizeError, ClientError, ClientException, SessionExpired
 
-KEY = RSA.generate(1024)
+KEY = RSA.generate(2048)
 PASSWORD = 'test-password'
 UPTIME = 531462
 STOK = '0123456789abcdef0123456789abcdef'
@@ -106,7 +106,8 @@ class FakeGateway(BaseHTTPRequestHandler):
             return self.reply({'id': 1, 'result': {'password': [format(KEY.n, 'x'), format(KEY.e, 'x')]},
                                'error_code': '0'})
         gateway.logins += 1
-        secret = pow(int(call['params']['password'], 16), KEY.d, KEY.n).to_bytes(128, 'big').rstrip(b'\0').decode()
+        block = pow(int(call['params']['password'], 16), KEY.d, KEY.n).to_bytes(KEY.size_in_bytes(), 'big')
+        secret = block.rstrip(b'\0').decode()
         code = gateway.login_error
         if code == '0' and (call['params']['username'], secret) != ('admin', '{}_{}'.format(PASSWORD, UPTIME)):
             code = '700'
