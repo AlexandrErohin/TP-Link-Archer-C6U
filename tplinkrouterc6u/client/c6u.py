@@ -2083,6 +2083,102 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 'Router did not store internet_blocked={} for profile {!r}; write answer {!r}'.format(
                     blocked, owner_id, answer))
 
+    def update_parental_control_profile(
+        self,
+        owner_id: str,
+        *,
+        name: str | None = None,
+        internet_blocked: bool | None = None,
+        workday_time_limit_enable: bool | None = None,
+        workday_daily_time: int | None = None,
+        weekend_time_limit_enable: bool | None = None,
+        weekend_daily_time: int | None = None,
+        workday_bed_time_enable: bool | None = None,
+        workday_bed_time_begin: int | None = None,
+        workday_bed_time_end: int | None = None,
+        weekend_bed_time_enable: bool | None = None,
+        weekend_bed_time_begin: int | None = None,
+        weekend_bed_time_end: int | None = None,
+    ) -> None:
+        """Update settings of a Parental Controls profile via ``operation=update``.
+
+        Uses the LuCI ``old`` / ``new`` JSON envelope on ``admin/smart_network?form=patrol_owner_list``.
+        Only keyword arguments that are not ``None`` are changed. Verified on Archer BE800.
+        """
+        owner_id = str(owner_id)
+        rows = self._load_parental_profile_rows()
+        old_row = None
+        index = 0
+        for idx, row in enumerate(rows):
+            if isinstance(row, dict) and str(row.get('owner_id')) == owner_id:
+                old_row = row
+                index = idx
+                break
+        if old_row is None:
+            raise ClientException('Unknown Parental Controls profile {!r}'.format(owner_id))
+
+        requested_fields: list[str] = []
+        new_row = dict(old_row)
+        if name is not None:
+            new_row['name'] = name
+            requested_fields.append('name')
+        bool_updates = {
+            'internet_blocked': internet_blocked,
+            'enable_workday_time_limit': workday_time_limit_enable,
+            'enable_weekend_time_limit': weekend_time_limit_enable,
+            'enable_workday_bed_time': workday_bed_time_enable,
+            'enable_weekend_bed_time': weekend_bed_time_enable,
+        }
+        for field, value in bool_updates.items():
+            if value is not None:
+                new_row[field] = bool(value)
+                requested_fields.append(field)
+        int_updates = {
+            'workday_daily_time': workday_daily_time,
+            'weekend_daily_time': weekend_daily_time,
+            'workday_bed_time_begin': workday_bed_time_begin,
+            'workday_bed_time_end': workday_bed_time_end,
+            'weekend_bed_time_begin': weekend_bed_time_begin,
+            'weekend_bed_time_end': weekend_bed_time_end,
+        }
+        for field, value in int_updates.items():
+            if value is not None:
+                new_row[field] = str(int(value))
+                requested_fields.append(field)
+
+        import json
+
+        payload = urlencode({
+            'operation': 'update',
+            'key': str(old_row.get('key', owner_id)),
+            'index': str(index),
+            'old': json.dumps(old_row),
+            'new': json.dumps(new_row),
+        })
+        try:
+            answer = self.request(self._url_parental_owner_list, payload, ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+
+        if isinstance(answer, dict):
+            errorcode = answer.get('errorcode')
+            if answer.get('success') is False or (errorcode not in (None, 0, '0', '')):
+                raise ClientError(
+                    'Router rejected parental control update for profile {!r}: {!r}'.format(
+                        owner_id, answer))
+        elif isinstance(answer, ClientError):
+            stored = self._find_parental_profile(self._load_parental_profile_rows(), owner_id)
+            if stored is None:
+                raise ClientException(
+                    'Parental Controls profile {!r} disappeared after the write'.format(owner_id))
+            for field in requested_fields:
+                if str(stored.get(field)) != str(new_row[field]):
+                    raise ClientError(
+                        'Router did not store {}={!r} for profile {!r}; write answer {!r}'.format(
+                            field, new_row[field], owner_id, answer))
+
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).
 
