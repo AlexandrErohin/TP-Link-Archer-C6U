@@ -2092,7 +2092,10 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         """
         if not alias or not alias.strip():
             raise ClientException('Device alias cannot be empty')
-        mac = str(get_mac(macaddr)).upper()
+        try:
+            mac = str(EUI48(str(macaddr))).upper()
+        except Exception as error:
+            raise ClientException('Invalid MAC address {!r}'.format(macaddr)) from error
         self.request(self._url_dev_name, urlencode({
             'operation': 'write',
             'mac': mac,

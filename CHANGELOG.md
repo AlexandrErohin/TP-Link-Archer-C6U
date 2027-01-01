@@ -4,7 +4,7 @@
 
 ### Added
 
-- **C6U / SG:** `rename_device(macaddr, alias)` sets a connected device's display alias via `admin/traffic?form=dev_name` (`operation=write`, uppercase dash-separated `mac`, and `alias`). Write verified on Archer BE800; endpoint (`operation=read`) confirmed present on Archer AX6000 (fw 1.4.3) and Archer AX21 (fw 1.3.8).
+- **C6U / SG:** `rename_device(macaddr, alias)` sets a connected device's display alias via `admin/traffic?form=dev_name` (`operation=write`, uppercase dash-separated `mac`, and `alias`). Write verified on Archer BE800; endpoint (`operation=read`) confirmed present on Archer AX6000 (fw 1.4.3) and Archer AX21 (fw 1.3.8). ([#337](https://github.com/AlexandrErohin/TP-Link-Archer-C6U/pull/337)).
 
 ## [5.50.0] - 2026-12-30
 

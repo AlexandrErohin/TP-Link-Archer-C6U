@@ -3406,6 +3406,11 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(ClientException):
             client.rename_device('90:9a:4a:8f:1e:39', '   ')
 
+    def test_rename_device_invalid_mac(self) -> None:
+        client, _, _ = self._parental_router()
+        with self.assertRaises(ClientException):
+            client.rename_device('not-a-mac', 'Gaming-Node')
+
     def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
         client, _, _ = self._parental_router(drop_writes=True)
         with self.assertRaises(ClientException) as ctx:
