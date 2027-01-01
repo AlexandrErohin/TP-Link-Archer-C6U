@@ -41,6 +41,7 @@ from tplinkrouterc6u import (
     TPLinkEXClientGCM, # Class for EX series routers which supports AES cipher GCM mode
     TPLinkEXClientGCMOAEP, # EX GCM + RSA-OAEP signatures (e.g. EX920)
     TPLinkRClient, # For routers like TL-R470GP-AC
+    TPLinkERClient, # For Omada gateways like ER605 in standalone mode (no Omada controller)
     TPLinkXDRClient,
     TPLinkDecoClient,
     TplinkDecoSGRouter,  # Mercusys Halo / Deco with SG encryption (e.g. H60XR)
@@ -89,6 +90,9 @@ logger = Logger('test')
 # Halo H50G: local web password (plaintext); set_wifi is NotImplementedError (Wi-Fi only via Mercusys app).
 # reboot uses the Deco mac_list payload (same as the web UI; not verified on H50G hardware yet).
 # router = TplinkHaloH50GRouter('http://192.168.0.1', 'password', logger=logger)
+# ER605 in standalone mode: https only, the certificate is self-signed; set_wifi is NotImplementedError.
+# With several WANs, the WAN fields describe the first one that is up. reboot was not verified on hardware yet.
+# router = TPLinkERClient('https://192.168.0.1', 'password', logger=logger, verify_ssl=False)
 
 try:
     # Or: with router:  # authorize on enter, logout on exit
@@ -305,7 +309,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
 | backup_config | | Download router settings backup as bytes (VR1200v only; call `authorize()` first) | bytes |
-| get_port_status | | Per-port link, speed, flow control, LAG and packet counters (TL-SG108E; call `authorize()` first) → [PortStatus](#port_status). Archer C5400X / C1200 and C6U / SG / V1_11 family (e.g. Archer BE230): link, speed and duplex of the Internet port (port 0) and LAN ports → [RouterPortStatus](#router_port_status) | [PortStatus](#port_status) / [RouterPortStatus](#router_port_status) |
+| get_port_status | | Per-port link, speed, flow control, LAG and packet counters (TL-SG108E; call `authorize()` first) → [PortStatus](#port_status). Archer C5400X / C1200 and C6U / SG / V1_11 family (e.g. Archer BE230): link, speed and duplex of the Internet port (port 0) and LAN ports → [RouterPortStatus](#router_port_status). ER605: the same fields, with the port numbers printed on the case and no port 0 | [PortStatus](#port_status) / [RouterPortStatus](#router_port_status) |
 
 ## Dataclass
 ### <a id="firmware">Firmware</a>
@@ -1157,6 +1161,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - RE705X v1.0
 - RE813XE v1.6
 - TD-W9960 (v1, V1.20)
+- ER605 v2.0 (firmware 2.2.6 Build 20240718 Rel.82712, standalone mode without an Omada controller, via `TPLinkERClient`; checked without a WAN link and with empty DHCP tables; reboot not confirmed on hardware)
 - TL-7DR6430 1.0
 - TL-7DR7270 1.0 (firmware 1.0.18+, new auth)
 - TL-MR100 (v2.0, v3.0)
