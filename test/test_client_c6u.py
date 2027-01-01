@@ -3445,6 +3445,21 @@ class TestTPLinkClient(TestCase):
         with self.assertRaises(NotImplementedError):
             router.update_parental_control_profile('0', workday_daily_time=120)
 
+    def test_update_parental_control_profile_ambiguous_write_checks_unchanged_field(self) -> None:
+        client, _, table = self._parental_router()
+        orig_request = client.request
+        current = bool(table[0]['internet_blocked'])
+
+        def fake_request(path, data='', **kwargs):
+            if path == self.PC_LIST_PATH and 'operation=update' in data:
+                table[0]['internet_blocked'] = not current
+                raise ClientError('missing data block')
+            return orig_request(path, data, **kwargs)
+
+        client.request = fake_request
+        with self.assertRaises(ClientError):
+            client.update_parental_control_profile('0', internet_blocked=current)
+
     def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
         client, _, _ = self._parental_router(drop_writes=True)
         with self.assertRaises(ClientException) as ctx:

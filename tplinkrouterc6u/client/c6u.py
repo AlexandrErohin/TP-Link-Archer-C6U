@@ -2117,9 +2117,11 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if old_row is None:
             raise ClientException('Unknown Parental Controls profile {!r}'.format(owner_id))
 
+        requested_fields: list[str] = []
         new_row = dict(old_row)
         if name is not None:
             new_row['name'] = name
+            requested_fields.append('name')
         bool_updates = {
             'internet_blocked': internet_blocked,
             'enable_workday_time_limit': workday_time_limit_enable,
@@ -2130,6 +2132,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         for field, value in bool_updates.items():
             if value is not None:
                 new_row[field] = bool(value)
+                requested_fields.append(field)
         int_updates = {
             'workday_daily_time': workday_daily_time,
             'weekend_daily_time': weekend_daily_time,
@@ -2141,6 +2144,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         for field, value in int_updates.items():
             if value is not None:
                 new_row[field] = str(int(value))
+                requested_fields.append(field)
 
         import json
 
@@ -2169,12 +2173,11 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             if stored is None:
                 raise ClientException(
                     'Parental Controls profile {!r} disappeared after the write'.format(owner_id))
-            for field in (*bool_updates, *int_updates, 'name'):
-                if field in new_row and new_row[field] != old_row.get(field):
-                    if str(stored.get(field)) != str(new_row[field]):
-                        raise ClientError(
-                            'Router did not store {}={!r} for profile {!r}; write answer {!r}'.format(
-                                field, new_row[field], owner_id, answer))
+            for field in requested_fields:
+                if str(stored.get(field)) != str(new_row[field]):
+                    raise ClientError(
+                        'Router did not store {}={!r} for profile {!r}; write answer {!r}'.format(
+                            field, new_row[field], owner_id, answer))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).
