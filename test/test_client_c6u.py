@@ -3390,6 +3390,27 @@ class TestTPLinkClient(TestCase):
         self.assertIn('Unknown', str(ctx.exception))
         self.assertEqual(calls, [(self.PC_LIST_PATH, 'operation=load')])
 
+    def test_rename_device(self) -> None:
+        from unittest.mock import MagicMock
+        client, calls, _ = self._parental_router()
+        calls.clear()
+        client.request = MagicMock(return_value={'success': True})
+        client.rename_device('90:9a:4a:8f:1e:39', 'Gaming-Node')
+        client.request.assert_called_once_with(
+            'admin/traffic?form=dev_name',
+            'operation=write&mac=90-9A-4A-8F-1E-39&alias=Gaming-Node',
+        )
+
+    def test_rename_device_empty_alias(self) -> None:
+        client, _, _ = self._parental_router()
+        with self.assertRaises(ClientException):
+            client.rename_device('90:9a:4a:8f:1e:39', '   ')
+
+    def test_rename_device_invalid_mac(self) -> None:
+        client, _, _ = self._parental_router()
+        with self.assertRaises(ClientException):
+            client.rename_device('not-a-mac', 'Gaming-Node')
+
     def test_set_parental_control_internet_blocked_not_persisted(self) -> None:
         client, _, _ = self._parental_router(drop_writes=True)
         with self.assertRaises(ClientException) as ctx:

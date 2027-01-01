@@ -403,6 +403,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_auto_upgrade = 'admin/firmware?form=auto_upgrade'
         self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
         self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
+        self._url_dev_name = 'admin/traffic?form=dev_name'
         referer = '{}/webpages/index.html'.format(self.host)
         self._headers_request = {'Referer': referer, 'Origin': self.host}
         self._headers_login = {'Referer': referer, 'Content-Type': 'application/x-www-form-urlencoded'}
@@ -2082,6 +2083,24 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             raise ClientException(
                 'Router did not store internet_blocked={} for profile {!r}; write answer {!r}'.format(
                     blocked, owner_id, answer))
+
+    def rename_device(self, macaddr: EUI48 | str, alias: str) -> None:
+        """Set the display alias for a connected device (``admin/traffic?form=dev_name``).
+
+        Verified on Archer BE800 (``TplinkRouterSG``), which expects ``operation=write``,
+        uppercase dash-separated ``mac``, and ``alias``.
+        """
+        if not alias or not alias.strip():
+            raise ClientException('Device alias cannot be empty')
+        try:
+            mac = str(EUI48(str(macaddr))).upper()
+        except Exception as error:
+            raise ClientException('Invalid MAC address {!r}'.format(macaddr)) from error
+        self.request(self._url_dev_name, urlencode({
+            'operation': 'write',
+            'mac': mac,
+            'alias': alias,
+        }))
 
     def get_port_status(self) -> list[RouterPortStatus]:
         """Link state of the Internet and LAN ports (Network Map).
